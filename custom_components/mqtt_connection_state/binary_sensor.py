@@ -145,21 +145,29 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
                     and now - self._last_mqtt_message < timedelta(minutes=1)
                 ):
                     return
-                # if a massage has been receive in the first minute after bride online state don't recheck.
-                await asyncio.sleep(59)
-                now2 = datetime.now(UTC)
-                if (
-                    self._last_mqtt_message
-                    and now2 - self._last_mqtt_message < timedelta(minutes=1)
-                ):
-                    return
-
-                _LOGGER.debug(
-                    "Bridge online on %s, check topic of %s",
-                    message.topic,
-                    self.device_entry.name,
+                # Wait in a background task: MQTT message callbacks run as tracked
+                # tasks, so sleeping here blocked Home Assistant startup for ~59 s.
+                self.hass.async_create_background_task(
+                    _async_bridge_recheck(message.topic),
+                    f"mqtt_connection_state bridge recheck {self.entity_id}",
                 )
-                self.hass.async_create_task(_async_delayed_resolve())
+
+        async def _async_bridge_recheck(topic: str) -> None:
+            # if a massage has been receive in the first minute after bride online state don't recheck.
+            await asyncio.sleep(59)
+            now2 = datetime.now(UTC)
+            if (
+                self._last_mqtt_message
+                and now2 - self._last_mqtt_message < timedelta(minutes=1)
+            ):
+                return
+
+            _LOGGER.debug(
+                "Bridge online on %s, check topic of %s",
+                topic,
+                self.device_entry.name,
+            )
+            self.hass.async_create_task(_async_delayed_resolve())
 
         @callback
         def message_received(message: models.ReceiveMessage) -> None:
