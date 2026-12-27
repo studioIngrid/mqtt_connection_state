@@ -42,6 +42,7 @@ from .const import (
     SERV_ADD_NEW_DEVICES,
 )
 from .discovery import async_discover_devices, async_trigger_discovery
+from .migration import async_migrate_composite_device_ids
 from .services import async_setup_services
 
 _LOGGER = logging.getLogger(__name__)
@@ -57,6 +58,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     if hass.data[DOMAIN].get("_initialized"):  # already setup
         return True
     hass.data[DOMAIN]["_initialized"] = True
+
+    # Repair references to devices which HA 2026.8 split into one device per
+    # config entry; a no-op on older versions and once every id resolves again.
+    await async_migrate_composite_device_ids(hass)
 
     if "new_devices" not in hass.data[DOMAIN]:
         hass.data[DOMAIN]["new_devices"] = []

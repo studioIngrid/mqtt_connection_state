@@ -18,7 +18,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EntityCategory
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.entity import DeviceInfo, async_generate_entity_id
+from homeassistant.helpers.entity import async_generate_entity_id
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_device_registry_updated_event
 
@@ -26,6 +26,21 @@ from .const import CONF_DEVICE_ID, CONF_TOPIC, DOMAIN
 from .helpers import find_connection_topic, process_message_payload
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _friendly_names(payload: Any) -> set[str] | None:
+    """Return the friendly names from a Z2M bridge/devices or bridge/groups payload."""
+    try:
+        data = json.loads(payload)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, list):
+        return None
+    return {
+        item["friendly_name"]
+        for item in data
+        if isinstance(item, dict) and isinstance(item.get("friendly_name"), str)
+    }
 
 
 async def async_setup_entry(
@@ -64,9 +79,11 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
         device_registry = dr.async_get(hass)
         device_entry = device_registry.async_get(device_id)
 
-        self._attr_device_info = DeviceInfo(
-            identifiers=device_entry.identifiers if device_entry else None,
-        )
+        # Link to the MQTT device instead of describing it: since HA 2026.8 a
+        # device belongs to a single config entry, so reusing another
+        # integration's identifiers splits the device in two.
+        if device_entry:
+            self.device_entry = device_entry
 
         self._attr_unique_id = f"{entry.entry_id}_connection_state"
         self._attr_is_on = None
@@ -78,6 +95,15 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
         self._unsub_bridge = None
         self._message_received = None
         self._last_mqtt_message: datetime | None = None
+
+        # Zigbee2MQTT keeps the retained availability message ("online") on the
+        # broker when a device disappears from its database, so no "offline"
+        # ever arrives. bridge/devices and bridge/groups (retained) list what
+        # Z2M still knows; a name missing from both means the device is gone.
+        self._unsub_bridge_lists: list = []
+        self._bridge_names: dict[str, set[str]] = {}
+        self._bridge_missing = False
+        self._reported_on: bool | None = None
 
     async def async_added_to_hass(self) -> None:
         """Run when this Entity has been added to HA."""
@@ -213,8 +239,74 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
             _on_bridge_state,
         )
 
+        async def _on_bridge_list(message: models.ReceiveMessage) -> None:
+            kind = message.topic.rsplit("/", 1)[-1]
+            names = await self.hass.async_add_executor_job(
+                _friendly_names, message.payload
+            )
+            if names is None:
+                return
+            self._bridge_names[kind] = names
+            self._check_bridge_lists()
+
+        for kind in ("devices", "groups"):
+            self._unsub_bridge_lists.append(
+                await async_subscribe(
+                    self.hass,
+                    f"{base}/bridge/{kind}",
+                    _on_bridge_list,
+                )
+            )
+
+    def _z2m_friendly_name(self) -> str | None:
+        """Return the Z2M friendly name derived from the connection topic."""
+        parts = (self._connection_topic or "").split("/")
+        # <base>/<friendly name, may contain slashes>/availability
+        if len(parts) < 3:
+            return None
+        return "/".join(parts[1:-1])
+
+    @callback
+    def _check_bridge_lists(self) -> None:
+        """Mark the device offline when Z2M no longer lists it."""
+        # Only decide once both lists are in, otherwise groups look missing.
+        if "devices" not in self._bridge_names or "groups" not in self._bridge_names:
+            return
+        name = self._z2m_friendly_name()
+        if not name or name.startswith("bridge"):
+            return
+        known = name in self._bridge_names["devices"] or name in self._bridge_names["groups"]
+        self._set_bridge_missing(not known)
+
+    def _set_bridge_missing(self, missing: bool) -> None:
+        if missing == self._bridge_missing:
+            return
+        if missing:
+            _LOGGER.warning(
+                "%s is no longer known by Zigbee2MQTT (not in bridge/devices), "
+                "marking connection as offline",
+                self._z2m_friendly_name(),
+            )
+        else:
+            _LOGGER.info(
+                "%s is known by Zigbee2MQTT again", self._z2m_friendly_name()
+            )
+        old_state = self._attr_is_on
+        old_available = self._attr_available
+        self._bridge_missing = missing
+        if missing:
+            self._attr_is_on = False
+        else:
+            self._attr_is_on = self._reported_on
+        self._attr_available = True
+        self._notify_change(old_state, old_available, self._connection_topic)
+
     async def async_will_remove_from_hass(self) -> None:
         """When removing unsubscribe all."""
+
+        for unsub in self._unsub_bridge_lists:
+            unsub()
+        self._unsub_bridge_lists = []
 
         if self._unsubscribe:
             self._unsubscribe()
@@ -238,10 +330,17 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
                 self.async_write_ha_state()
             return
 
-        self._attr_is_on = state_message == "online"
+        self._reported_on = state_message == "online"
+        self._attr_is_on = self._reported_on and not self._bridge_missing
 
         self._attr_available = True
 
+        self._notify_change(old_state, old_available, state_topic)
+
+    def _notify_change(
+        self, old_state: bool | None, old_available: bool, state_topic: str | None
+    ) -> None:
+        """Write the state and fire the changed event when something changed."""
         if old_state != self._attr_is_on or old_available != self._attr_available:
             self.async_write_ha_state()
 
