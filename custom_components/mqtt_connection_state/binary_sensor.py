@@ -23,7 +23,11 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_device_registry_updated_event
 
 from .const import CONF_DEVICE_ID, CONF_TOPIC, DOMAIN
-from .helpers import find_connection_topic, process_message_payload
+from .helpers import (
+    find_connection_topic,
+    process_message_payload,
+    resolve_source_device_id,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -73,17 +77,19 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
             BINARY_SENSOR_DOMAIN + ".{}_connection_state", entry.title, hass=hass
         )
 
-        device_id = entry.data[CONF_DEVICE_ID]
+        # The stored id can be a pre-2026.8 merged-device id; resolve it to the
+        # current concrete MQTT device.
+        stored_device_id = entry.data[CONF_DEVICE_ID]
+        device_id = resolve_source_device_id(hass, stored_device_id) or stored_device_id
         self._device_id = device_id
 
         device_registry = dr.async_get(hass)
-        device_entry = device_registry.async_get(device_id)
 
-        # Link to the MQTT device instead of describing it: since HA 2026.8 a
-        # device belongs to a single config entry, so reusing another
-        # integration's identifiers splits the device in two.
-        if device_entry:
-            self.device_entry = device_entry
+        # Home Assistant 2026.8+: a device belongs to a single config entry. Link
+        # this helper entity directly to the source integration's device instead
+        # of declaring a DeviceInfo that carries that device's identifiers, which
+        # would fork a duplicate, config-entry-owned device.
+        self.device_entry = device_registry.async_get(device_id)
 
         self._attr_unique_id = f"{entry.entry_id}_connection_state"
         self._attr_is_on = None
@@ -104,6 +110,13 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
         self._bridge_names: dict[str, set[str]] = {}
         self._bridge_missing = False
         self._reported_on: bool | None = None
+
+    @property
+    def _device_name(self) -> str:
+        """Best-effort device name for logs and events."""
+        if self.device_entry and self.device_entry.name:
+            return self.device_entry.name
+        return self.entry.title
 
     async def async_added_to_hass(self) -> None:
         """Run when this Entity has been added to HA."""
@@ -147,13 +160,13 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
 
             new_device_entry = device_registry.async_get(self._device_id)
             if (
-                new_device_entry.primary_config_entry if new_device_entry else None
+                new_device_entry.config_entry_id if new_device_entry else None
             ) is None:
                 return
 
             _LOGGER.debug(
                 "Registry updated, check topic of %s",
-                self.device_entry.name,
+                self._device_name,
             )
             self.hass.async_create_task(_async_delayed_resolve())
 
@@ -183,7 +196,7 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
                 _LOGGER.debug(
                     "Bridge online on %s, check topic of %s",
                     message.topic,
-                    self.device_entry.name,
+                    self._device_name,
                 )
                 self.hass.async_create_task(_async_delayed_resolve())
 
@@ -348,7 +361,7 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
                 "topic": state_topic,
                 "state": "online" if self._attr_is_on else "offline",
                 "device_id": self._device_id,
-                "device_name": self.device_entry.name,
+                "device_name": self._device_name,
                 "entity_id": self.entity_id,
             }
 
