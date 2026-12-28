@@ -12,7 +12,9 @@ It can:
 
 * 🔍 **Discover** MQTT devices with connection topics
 * 🔄 **Auto-update** when device information or topics change
-* 🚨 Detect and clean up **duplicate entries** left by device-registry migrations
+* 🧩 Keep **one integration** with a **sub-entry per device**, migrated automatically from older versions
+* 📡 Watch **any MQTT topic** as a connection state, without a device
+* 🔗 **Relink** a device by its MQTT topic when Home Assistant recreates it with a new id
 * ⚡ Use **actions** for bulk setup in new installs
 * 🔔 Easily trigger **notification automations** using events
 
@@ -25,11 +27,12 @@ It can:
 
 ## 📦 Installation
 
-### 🧩 HACS
+### 🧩 Marketplace
 
-* Open the HACS dashboard (`/hacs/dashboard`)
-* Menu (⋮) → **Custom repositories**
-* Add repository:
+From Home Assistant 2026.11 the Marketplace is built in (it replaces HACS).
+
+* Open the Marketplace (*Settings* → *Marketplace*)
+* Add this as a **custom repository**:
 
 ```
 https://github.com/studioIngrid/mqtt_connection_state
@@ -37,25 +40,24 @@ https://github.com/studioIngrid/mqtt_connection_state
 
 Type: `integration`
 
-* Click *Add*, then close the popup
-* Search for: `MQTT connection state`
-* Click *Download* (bottom right)
+* Search for `MQTT connection state` and click *Download*
 * Restart Home Assistant
-* Go to *Settings* → *Devices & Services* → *Helpers*
-* Manually add the first device:
-   *Create Helper* → search for *MQTT connection state* → *Select a device*
-* Newly discovered devices should appear within ~10 minutes
+* Go to *Settings* → *Devices & Services* → *Add integration* → *MQTT connection state*
+* Add devices with *Add device* on the integration page (a sub-entry per device), or a free topic with *Add topic*
+* Newly discovered devices should appear within ~10 minutes; confirm them to add them
 * For configuring multiple devices, see [Actions](#actions)
+
+> On Home Assistant 2026.10 or older you can still install it with HACS in the same way.
 
 ### 🛠️ Manual
 
-HACS is recommended, as it provides update notifications.
+The Marketplace is recommended, as it provides update notifications.
 
 * Download this repository
 * Copy it to:
   `config/custom_components/mqtt_connection_state`
 * Restart Home Assistant
-* Add the first device as described above
+* Add the integration and the first device as described above
 
 ### 🐝 Zigbee2MQTT
 
@@ -139,22 +141,49 @@ OR
 * Periodically scans the device registry for MQTT devices with availability or status topics
 * If multiple topics are found, the last one is used
 
-### 🚨 Duplicate Detection & Repairs
+### 🧩 One integration, a sub-entry per device
 
-* Detects duplicate config entries that point at the same MQTT device
-  (e.g. left behind by Home Assistant's 2026.8 device-registry migration)
-* Raises a fixable **Repair issue** showing how many can be removed
-* Clean them up in one click from the Repair, or run the
-  `mqtt_connection_state.remove_duplicate_entries` action
-  (`dry_run` defaults to a safe preview; set `dry_run: false` to remove)
+* There is a single *MQTT connection state* entry; every monitored device is a **sub-entry** of it
+* Add a device with *Add device*, or confirm a discovered device
+* Remove a device by deleting its sub-entry
+* **Upgrading from 0.4.x or older:** every device used to be its own config entry. On the first start
+  they are folded into one entry with sub-entries. Entity ids, history, dashboards and automations keep working,
+  and duplicate entries for the same device are dropped. No action needed.
+
+### 📡 Any MQTT topic (without a device)
+
+Use *Add topic* on the integration page to get a connection state for a topic of your own, for example
+a gateway, router or script that publishes its status to MQTT.
+
+* **Name** and **MQTT topic** are required; wildcards (`#`, `+`) are not allowed
+* **Online payload** / **offline payload** are optional:
+  * both empty: the usual values (`online`, `on`, `true`, `1`) are online, everything else is offline
+  * online payload set: only that value is online, everything else is offline
+  * only offline payload set: only that value is offline, everything else is online
+* The payload may be a plain string or JSON with `state`, `status` or `availability`, as for devices
+* The entity is `unknown` until the first message arrives and `unavailable` when the retained message is cleared
+* It fires the same `mqtt_connection_state_changed` event (with `device_id: null`)
+* Change it later with *Reconfigure* on the sub-entry
+
+### 🔗 Device recreated by Home Assistant
+
+If the Home Assistant device is deleted and comes back with a new id, the sensor is relinked to the
+MQTT device which publishes the same connection topic. As long as no such device is found the sensor is
+`unavailable`; it keeps looking and recovers by itself.
 
 ### 🧩 Entity Behavior
 
-Each device gets one entity: `binary_sensor.<device_name>_connection_state`
+Each device gets one entity (diagnostic, attached to the MQTT device): `binary_sensor.<device_name>_connection_state`
 
+* Attributes:
+  * `topic`: the connection topic
+  * `known_by_z2m`: whether Zigbee2MQTT still lists the device (`bridge/devices` or `bridge/groups`)
+  * `disabled`: the `disabled` flag of the device in Zigbee2MQTT
+* The sensor is **offline** when Zigbee2MQTT no longer knows the device, even though the retained availability message still says online
+* The sensor is **unavailable** when the device is disabled in Zigbee2MQTT, or when its Home Assistant device is gone
 * Entity values can be translated to the users defined language
 * Entity names are translated to the server general language
-* Currently supported languages: **EN**, **NL** and **SV**
+* Currently supported languages: **EN**, **DE**, **FR**, **NL**, **ZH (Hans)**, **ES**, **IT**, **RU**, **PL**, **PT** and **SV**
 
 ### ⚡ Bulk setup
 
@@ -327,3 +356,10 @@ device_id: c940be963f2b3080a1d48fc5f9973298
 ```
 
 ![example of event_trigger](images/event_trigger.png "event_trigger")
+
+## 🤝 Contributors
+
+Thanks to everyone who helped improve this integration:
+
+* [@dabo53ck](https://github.com/dabo53ck) — fixes for the Home Assistant 2026.8 single-config-entry model and the 2026.9 device-registry deprecation: duplicate devices and entries ([#7](https://github.com/studioIngrid/mqtt_connection_state/issues/7), [#8](https://github.com/studioIngrid/mqtt_connection_state/pull/8)) and [#9](https://github.com/studioIngrid/mqtt_connection_state/issues/9)
+* [@mhoogenbosch](https://github.com/mhoogenbosch) — run the bridge-online recheck as a background task, fixing the ~59 s startup delay ([#11](https://github.com/studioIngrid/mqtt_connection_state/pull/11))
