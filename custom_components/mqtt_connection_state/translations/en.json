@@ -4,10 +4,7 @@
     "step": {
       "user": {
         "title": "MQTT connection state",
-        "description": "Choose a device to configure.",
-        "data": {
-          "device_id": "Device"
-        }
+        "description": "Set up MQTT connection state. Afterwards add devices with *Add device*; new MQTT devices are also offered automatically."
       },
       "from_discovery": {
         "title": "MQTT connection state",
@@ -17,7 +14,13 @@
     "error": {
       "unknown": "An unknown error occurred",
       "device_unknown": "This is an unknown device, please change your selection.",
-      "no_connection_topic": "No topic found ending in /availability or /state"
+      "no_connection_topic": "No topic found ending in /availability or /status",
+      "already_configured": "This device is already being monitored."
+    },
+    "abort": {
+      "device_added": "Device added.",
+      "not_configured": "Set up the integration first.",
+      "already_configured": "Already configured"
     }
   },
   "entity": {
@@ -31,17 +34,70 @@
       }
     }
   },
-  "issues": {
-    "orphaned_device": {
-      "title": "Connection state sensor without primary device",
-      "description": "The connection state sensor for \"{name}\" is no longer linked to the primary device. It must be removed or the primary device reconfigured.",
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "title": "Connection state sensor without primary device",
-            "description": "Click submit to remove the connection state sensor for \"{name}\"."
+  "config_subentries": {
+    "device": {
+      "initiate_flow": {
+        "user": "Add device"
+      },
+      "entry_type": "Device",
+      "step": {
+        "user": {
+          "title": "Device",
+          "data": {
+            "device_id": "Device"
           }
         }
+      },
+      "error": {
+        "already_configured": "This device is already being monitored.",
+        "device_unknown": "This is an unknown device, please change your selection.",
+        "no_connection_topic": "No topic found ending in /availability or /status"
+      },
+      "abort": {}
+    },
+    "topic": {
+      "initiate_flow": {
+        "user": "Add topic"
+      },
+      "entry_type": "Topic",
+      "step": {
+        "user": {
+          "title": "MQTT topic",
+          "data": {
+            "name": "Name",
+            "topic": "MQTT topic",
+            "payload_online": "Online payload (optional)",
+            "payload_offline": "Offline payload (optional)"
+          },
+          "data_description": {
+            "name": "Name of the entity.",
+            "topic": "The topic to watch, without wildcards (# or +).",
+            "payload_online": "Value that means online. Anything else counts as offline.",
+            "payload_offline": "Value that means offline. Anything else counts as online."
+          }
+        },
+        "reconfigure": {
+          "title": "Change topic",
+          "data": {
+            "name": "Name",
+            "topic": "MQTT topic",
+            "payload_online": "Online payload (optional)",
+            "payload_offline": "Offline payload (optional)"
+          },
+          "data_description": {
+            "name": "Name of the entity.",
+            "topic": "The topic to watch, without wildcards (# or +).",
+            "payload_online": "Value that means online. Anything else counts as offline.",
+            "payload_offline": "Value that means offline. Anything else counts as online."
+          }
+        }
+      },
+      "error": {
+        "invalid_topic": "Invalid MQTT topic. Wildcards (# and +) are not allowed.",
+        "already_configured": "This topic is already being monitored."
+      },
+      "abort": {
+        "reconfigure_successful": "Topic changed."
       }
     }
   }

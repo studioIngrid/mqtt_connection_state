@@ -10,7 +10,11 @@ from homeassistant.helpers import device_registry as dr, discovery_flow
 from homeassistant.helpers.device_registry import DeviceEntry
 
 from .const import CONF_DEVICE_ID, DOMAIN
-from .helpers import find_connection_topic
+from .helpers import (
+    configured_source_device_ids,
+    find_connection_topic,
+    z2m_device_info,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -24,23 +28,33 @@ async def async_discover_devices(hass: HomeAssistant) -> list[DeviceEntry]:
     seen_device_ids = hass.data[DOMAIN]["seen_device_ids"]
     new_devices = hass.data[DOMAIN]["new_devices"]
 
-    # Get already configured device IDs for this integration
-    domain_entries = hass.config_entries.async_entries(DOMAIN) or []
-    known_devices = {
-        entry.data.get(CONF_DEVICE_ID)
-        for entry in domain_entries
-        if entry.data.get(CONF_DEVICE_ID)
-    }
+    # Devices already configured here, keyed by resolved identity so a device
+    # whose id changed in the Home Assistant 2026.8 migration is still matched.
+    known_devices = configured_source_device_ids(hass)
 
     device_registry = dr.async_get(hass)
 
-    for device_entry in device_registry.devices.values():
-        # Skip disabled devices
+    # Learn which bridges publish availability before deriving topics from
+    # bridge/devices, so the order of the devices does not matter.
+    for device_entry in device_registry.devices:
+        if any(identifier[0] == "mqtt" for identifier in device_entry.identifiers):
+            find_connection_topic(hass, device_entry.id, log=False)
+
+    for device_entry in device_registry.devices:
+        # Skip disabled devices, except those disabled in Zigbee2MQTT: a sensor
+        # shows them as unavailable instead of leaving them out.
         if device_entry.disabled:
-            continue
+            z2m = z2m_device_info(hass, device_entry.id)
+            if z2m is None or not z2m[2]:
+                continue
 
         # Skip devices already configured for this integration
         if device_entry.id in known_devices:
+            continue
+
+        # Skip devices this integration owns (leftover duplicate/fork devices)
+        owner = hass.config_entries.async_get_entry(device_entry.config_entry_id)
+        if owner is not None and owner.domain == DOMAIN:
             continue
 
         if device_entry.id in seen_device_ids:
@@ -63,7 +77,8 @@ async def async_discover_devices(hass: HomeAssistant) -> list[DeviceEntry]:
         new_devices.append({"id": device_entry.id, "name": device_entry.name})
         discovered_devices.append(device_entry)
 
-    _LOGGER.debug(
+    _LOGGER.log(
+        logging.INFO if discovered_devices else logging.DEBUG,
         "Discovered %d new MQTT devices",
         len(discovered_devices),
     )

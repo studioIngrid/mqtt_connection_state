@@ -1,11 +1,25 @@
 {
   "domain": "mqtt_connection_state",
   "name": "MQTT connection state",
-  "version": "0.3.0",
-  "codeowners": ["@studioIngrid"],
-  "requirements": [],
-  "dependencies": ["mqtt"],
+  "categories": [
+    "helpers"
+  ],
+  "codeowners": [
+    "@studioIngrid"
+  ],
+  "config_flow": true,
+  "connectivity": [
+    "mqtt",
+    "zigbee"
+  ],
+  "dependencies": [
+    "mqtt"
+  ],
   "documentation": "https://github.com/studioIngrid/mqtt_connection_state",
-  "iot_class": "local_polling",
-  "config_flow": true
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/studioIngrid/mqtt_connection_state/issues",
+  "requirements": [],
+  "version": "1.1.0-beta.2",
+  "homeassistant": "2026.9.0"
 }

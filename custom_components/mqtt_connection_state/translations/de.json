@@ -1,0 +1,104 @@
+{
+  "title": "MQTT connection state",
+  "config": {
+    "step": {
+      "user": {
+        "title": "MQTT connection state",
+        "description": "MQTT connection state einrichten. Fügen Sie danach Geräte mit *Gerät hinzufügen* hinzu; neue MQTT-Geräte werden auch automatisch angeboten."
+      },
+      "from_discovery": {
+        "title": "MQTT connection state",
+        "description": "Aus entdecktem Gerät einrichten: \"{device_name}\".\nTopic: \"{connection_topic}\"."
+      }
+    },
+    "error": {
+      "unknown": "Ein unbekannter Fehler ist aufgetreten",
+      "device_unknown": "Dieses Gerät ist unbekannt, bitte ändern Sie Ihre Auswahl.",
+      "no_connection_topic": "Kein Topic gefunden, das auf /availability oder /status endet",
+      "already_configured": "Dieses Gerät wird bereits überwacht."
+    },
+    "abort": {
+      "device_added": "Gerät hinzugefügt.",
+      "not_configured": "Richten Sie zuerst die Integration ein.",
+      "already_configured": "Bereits konfiguriert"
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "connection_state": {
+        "name": "Verbindung",
+        "state": {
+          "on": "Verbunden",
+          "off": "Getrennt"
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "device": {
+      "initiate_flow": {
+        "user": "Gerät hinzufügen"
+      },
+      "entry_type": "Gerät",
+      "step": {
+        "user": {
+          "title": "Gerät",
+          "data": {
+            "device_id": "Gerät"
+          }
+        }
+      },
+      "error": {
+        "already_configured": "Dieses Gerät wird bereits überwacht.",
+        "device_unknown": "Dieses Gerät ist unbekannt, bitte ändern Sie Ihre Auswahl.",
+        "no_connection_topic": "Kein Topic gefunden, das auf /availability oder /status endet"
+      },
+      "abort": {}
+    },
+    "topic": {
+      "initiate_flow": {
+        "user": "Topic hinzufügen"
+      },
+      "entry_type": "Topic",
+      "step": {
+        "user": {
+          "title": "MQTT-Topic",
+          "data": {
+            "name": "Name",
+            "topic": "MQTT-Topic",
+            "payload_online": "Online-Payload (optional)",
+            "payload_offline": "Offline-Payload (optional)"
+          },
+          "data_description": {
+            "name": "Name der Entität.",
+            "topic": "Das zu überwachende Topic, ohne Platzhalter (# oder +).",
+            "payload_online": "Wert für online. Alles andere gilt als offline.",
+            "payload_offline": "Wert für offline. Alles andere gilt als online."
+          }
+        },
+        "reconfigure": {
+          "title": "Topic ändern",
+          "data": {
+            "name": "Name",
+            "topic": "MQTT-Topic",
+            "payload_online": "Online-Payload (optional)",
+            "payload_offline": "Offline-Payload (optional)"
+          },
+          "data_description": {
+            "name": "Name der Entität.",
+            "topic": "Das zu überwachende Topic, ohne Platzhalter (# oder +).",
+            "payload_online": "Wert für online. Alles andere gilt als offline.",
+            "payload_offline": "Wert für offline. Alles andere gilt als online."
+          }
+        }
+      },
+      "error": {
+        "invalid_topic": "Ungültiges MQTT-Topic. Platzhalter (# und +) sind nicht erlaubt.",
+        "already_configured": "Dieses Topic wird bereits überwacht."
+      },
+      "abort": {
+        "reconfigure_successful": "Topic geändert."
+      }
+    }
+  }
+}

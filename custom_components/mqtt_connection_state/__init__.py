@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
-from typing import Any
 
 import voluptuous as vol
 
@@ -13,7 +13,7 @@ from homeassistant.components.mqtt import (
     async_wait_for_mqtt_client,
     models,
 )
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import Platform
 from homeassistant.core import (
     Event,
@@ -26,12 +26,13 @@ from homeassistant.core import (
 )
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr, issue_registry as ir
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import (
     async_track_device_registry_updated_event,
     async_track_time_interval,
 )
 from homeassistant.helpers.service import async_register_admin_service
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
@@ -40,8 +41,20 @@ from .const import (
     CONF_TOPIC,
     DOMAIN,
     SERV_ADD_NEW_DEVICES,
+    SUBENTRY_TYPE_DEVICE,
+    SUBENTRY_TYPE_TOPIC,
 )
 from .discovery import async_discover_devices, async_trigger_discovery
+from .helpers import (
+    async_store_bridge_devices,
+    main_entry,
+    parse_bridge_devices,
+    resolve_source_device_id,
+)
+from .migration import (
+    async_migrate_composite_device_ids,
+    async_migrate_legacy_entries,
+)
 from .services import async_setup_services
 
 _LOGGER = logging.getLogger(__name__)
@@ -58,6 +71,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         return True
     hass.data[DOMAIN]["_initialized"] = True
 
+    # Repair references to devices which HA 2026.8 split into one device per
+    # config entry; a no-op on older versions and once every id resolves again.
+    await async_migrate_composite_device_ids(hass)
+
+    # Before 0.5.0 every device had its own config entry; fold them into one
+    # config entry with a subentry per device.
+    await async_migrate_legacy_entries(hass)
+
     if "new_devices" not in hass.data[DOMAIN]:
         hass.data[DOMAIN]["new_devices"] = []
     if "seen_device_ids" not in hass.data[DOMAIN]:
@@ -68,17 +89,25 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         _LOGGER.error("MQTT integration not available")
         return False
 
+    discovery_lock = asyncio.Lock()
+
     async def _async_discovery(now=None) -> None:
-        async_trigger_discovery(hass, await async_discover_devices(hass))
+        if main_entry(hass) is None:
+            return
+        if discovery_lock.locked():
+            return
+        async with discovery_lock:
+            async_trigger_discovery(hass, await async_discover_devices(hass))
 
     @callback
     def _on_bridge_state(message: models.ReceiveMessage) -> None:
         try:
             payload = json.loads(message.payload)
         except ValueError:
+            _LOGGER.debug("Ignoring bridge state %s: invalid JSON", message.topic)
             return
 
-        if payload["state"] == "online":
+        if isinstance(payload, dict) and payload.get("state") == "online":
             _LOGGER.debug(
                 "Bridge online on %s, running discovery",
                 message.topic,
@@ -90,6 +119,19 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         "+/bridge/state",
         _on_bridge_state,
     )
+
+    async def _on_bridge_devices(message: models.ReceiveMessage) -> None:
+        devices = await hass.async_add_executor_job(
+            parse_bridge_devices, message.payload
+        )
+        if devices is None:
+            _LOGGER.debug("Ignoring %s: not a list of devices", message.topic)
+            return
+        async_store_bridge_devices(hass, message.topic.split("/", 1)[0], devices)
+        # Devices without an availability entity are found through this list.
+        hass.async_create_task(_async_discovery())
+
+    await async_subscribe(hass, "+/bridge/devices", _on_bridge_devices)
 
     async_track_time_interval(
         hass, _async_discovery, CONF_DISCOVERY_INTERVAL, cancel_on_shutdown=True
@@ -116,11 +158,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
         ids: set[str] = {item["id"] for item in payload if "id" in item}
 
-        domain_entries = call.hass.config_entries.async_entries(DOMAIN)
+        entry = main_entry(call.hass)
         configured_device_ids: set[str] = {
-            entry.data["device_id"]
-            for entry in domain_entries
-            if "device_id" in entry.data
+            subentry.data[CONF_DEVICE_ID]
+            for subentry in (entry.subentries.values() if entry else ())
+            if CONF_DEVICE_ID in subentry.data
         }
         configured_ids = ids & configured_device_ids
 
@@ -148,11 +190,21 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             )
             device_id = flow["user_input"].get("device_id")
 
-            if result["type"] == FlowResultType.CREATE_ENTRY:
+            if (
+                result["type"] == FlowResultType.ABORT
+                and result.get("reason") == "device_added"
+            ):
                 created.add(device_id)
             else:
                 failed.add(device_id)
 
+        _LOGGER.info(
+            "Add devices action: %d requested, %d already configured, %d added, %d failed",
+            len(ids),
+            len(configured_ids),
+            len(created),
+            len(failed),
+        )
         return {
             "response": {
                 "devices_requested": len(ids),
@@ -174,76 +226,57 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         supports_response=SupportsResponse.OPTIONAL,
     )
 
+    @callback
+    def _report_state(_hass: HomeAssistant) -> None:
+        """Summarise migration state once everything has loaded."""
+        healed = hass.data[DOMAIN].get("healed", 0)
+        if healed:
+            _LOGGER.info(
+                "Healed %d stale device reference(s) from before the Home Assistant "
+                "2026.8 device-registry migration",
+                healed,
+            )
+
+    async_at_started(hass, _report_state)
+
     return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Set up a config entry."""
+    """Set up the config entry; every device is a subentry."""
 
-    _LOGGER.info(
-        "Setup entry: %s, listening to topic: %s",
-        entry.title,
-        entry.data.get(CONF_TOPIC),
-    )
-    device_id = entry.data.get(CONF_DEVICE_ID)
+    hass.data.setdefault(DOMAIN, {})
     device_registry = dr.async_get(hass)
-    device_entry = device_registry.async_get(device_id)
 
-    def _update_entry_title() -> None:
-        new_device_entry = device_registry.async_get(device_id)
-        if not new_device_entry:
-            return
-        device_name = (
-            new_device_entry.name_by_user
-            if new_device_entry.name_by_user is not None
-            else new_device_entry.name
-        )
-        if entry.title != device_name:
-            _LOGGER.info("Change entry title: %s ->%s", entry.title, device_name)
-            hass.config_entries.async_update_entry(entry, title=device_name)
+    _LOGGER.debug("Setup entry with %d devices", len(entry.subentries))
+    for subentry in list(entry.subentries.values()):
+        if subentry.subentry_type != SUBENTRY_TYPE_DEVICE:
+            continue
+        _setup_device(hass, entry, subentry, device_registry)
 
-    def _check_primary_config_entry(old_primary_config: Any | None) -> None:
-        new_device_entry = device_registry.async_get(device_id)
-        if not new_device_entry:
-            return
-        new_primary_config = (
-            new_device_entry.primary_config_entry if new_device_entry else None
-        )
-
-        if old_primary_config is not None and new_primary_config is None:
-            _LOGGER.warning("Raise issue orphaned device: %s", entry.title)
-            ir.async_create_issue(
-                hass,
-                DOMAIN,
-                issue_id=f"orphaned_{entry.entry_id}",
-                is_fixable=True,
-                severity=ir.IssueSeverity.ERROR,
-                translation_key="orphaned_device",
-                translation_placeholders={"name": entry.title},
+    # Adding or removing a device (subentry) needs a reload to create or drop
+    # its entity. The sensor itself also updates its subentry (topic), which
+    # must not trigger a reload, so only react to changes in the set of devices.
+    def _fingerprint() -> dict[str, object]:
+        # A device subentry is also updated by the sensor itself (topic), so only
+        # its presence counts; a topic subentry reloads when its settings change.
+        return {
+            sub_id: (
+                dict(sub.data) if sub.subentry_type == SUBENTRY_TYPE_TOPIC else None
             )
-        elif old_primary_config is None and new_primary_config is not None:
-            _LOGGER.info("Resolved issue orphaned device: %s", entry.title)
-            ir.async_delete_issue(hass, DOMAIN, f"orphaned_{entry.entry_id}")
+            for sub_id, sub in entry.subentries.items()
+        }
 
-    @callback
-    def _async_device_registry_updated(event: Event[EventStateChangedData]) -> None:
-        if event.data.get("action") == "update":
-            changes = event.data.get("changes", {})
-            if "name" in changes or "name_by_user" in changes:
-                _update_entry_title()
-                return
+    known = _fingerprint()
 
-            if "primary_config_entry" in changes:
-                _check_primary_config_entry(changes["primary_config_entry"])
-                return
+    async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
+        nonlocal known
+        current = _fingerprint()
+        if current != known:
+            known = current
+            hass.config_entries.async_schedule_reload(entry.entry_id)
 
-    _update_entry_title()
-    _check_primary_config_entry(device_entry.primary_config_entry)
-
-    unsub = async_track_device_registry_updated_event(
-        hass, [device_id], _async_device_registry_updated
-    )
-    entry.async_on_unload(unsub)
+    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
 
     await hass.config_entries.async_forward_entry_setups(
         entry, [Platform.BINARY_SENSOR]
@@ -252,26 +285,65 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
+def _setup_device(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    subentry: ConfigSubentry,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    """Heal the device reference of a subentry and keep its title in sync."""
+
+    _LOGGER.debug(
+        "Setup device: %s, listening to topic: %s",
+        subentry.title,
+        subentry.data.get(CONF_TOPIC),
+    )
+    device_id = subentry.data.get(CONF_DEVICE_ID)
+
+    # The stored device id may be a pre-2026.8 merged-device id that the 2026.8
+    # device-registry migration turned into a non-concrete "composite". Resolve
+    # it to the current concrete MQTT device and heal the subentry.
+    resolved_device_id = resolve_source_device_id(hass, device_id)
+    if resolved_device_id and resolved_device_id != device_id:
+        _LOGGER.debug("Heal device reference: %s -> %s", device_id, resolved_device_id)
+        hass.data[DOMAIN]["healed"] = hass.data[DOMAIN].get("healed", 0) + 1
+        hass.config_entries.async_update_subentry(
+            entry,
+            subentry,
+            data={**subentry.data, CONF_DEVICE_ID: resolved_device_id},
+            unique_id=resolved_device_id,
+        )
+        device_id = resolved_device_id
+
+    def _update_title() -> None:
+        device = device_registry.async_get(device_id)
+        if not device:
+            return
+        name = device.name_by_user if device.name_by_user is not None else device.name
+        current = entry.subentries.get(subentry.subentry_id)
+        if name and current and current.title != name:
+            _LOGGER.info("Change device title: %s -> %s", current.title, name)
+            hass.config_entries.async_update_subentry(entry, current, title=name)
+
+    @callback
+    def _async_device_registry_updated(event: Event[EventStateChangedData]) -> None:
+        if event.data.get("action") == "update":
+            changes = event.data.get("changes", {})
+            if "name" in changes or "name_by_user" in changes:
+                _update_title()
+
+    _update_title()
+
+    entry.async_on_unload(
+        async_track_device_registry_updated_event(
+            hass, [device_id], _async_device_registry_updated
+        )
+    )
+
+
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
 
-    _LOGGER.info("Unload entry")
-    await hass.config_entries.async_unload_platforms(entry, [Platform.BINARY_SENSOR])
-
-    unsub_runtime = getattr(entry, "runtime_data", None)
-    if unsub_runtime:
-        unsub_runtime()
-
-    return True
-
-
-async def async_reload_entry(
-    hass: HomeAssistant,
-    entry: ConfigEntry,
-) -> bool:
-    """Reload this config entry."""
-
-    await async_unload_entry(hass, entry)
-    await async_setup_entry(hass, entry)
-
-    return True
+    return await hass.config_entries.async_unload_platforms(
+        entry, [Platform.BINARY_SENSOR]
+    )

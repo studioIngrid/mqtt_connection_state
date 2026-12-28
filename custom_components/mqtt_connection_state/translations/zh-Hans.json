@@ -1,0 +1,104 @@
+{
+  "title": "MQTT connection state",
+  "config": {
+    "step": {
+      "user": {
+        "title": "MQTT connection state",
+        "description": "设置 MQTT connection state。之后通过*添加设备*添加设备；新的 MQTT 设备也会被自动发现并提供。"
+      },
+      "from_discovery": {
+        "title": "MQTT connection state",
+        "description": "从已发现的设备进行配置：\"{device_name}\"。\nTopic：\"{connection_topic}\"。"
+      }
+    },
+    "error": {
+      "unknown": "发生未知错误",
+      "device_unknown": "未知设备，请更改您的选择。",
+      "no_connection_topic": "未找到以 /availability 或 /status 结尾的 topic",
+      "already_configured": "此设备已在监控中。"
+    },
+    "abort": {
+      "device_added": "设备已添加。",
+      "not_configured": "请先设置集成。",
+      "already_configured": "已配置"
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "connection_state": {
+        "name": "连接",
+        "state": {
+          "on": "已连接",
+          "off": "已断开"
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "device": {
+      "initiate_flow": {
+        "user": "添加设备"
+      },
+      "entry_type": "设备",
+      "step": {
+        "user": {
+          "title": "设备",
+          "data": {
+            "device_id": "设备"
+          }
+        }
+      },
+      "error": {
+        "already_configured": "此设备已在监控中。",
+        "device_unknown": "未知设备，请更改您的选择。",
+        "no_connection_topic": "未找到以 /availability 或 /status 结尾的 topic"
+      },
+      "abort": {}
+    },
+    "topic": {
+      "initiate_flow": {
+        "user": "添加 topic"
+      },
+      "entry_type": "Topic",
+      "step": {
+        "user": {
+          "title": "MQTT topic",
+          "data": {
+            "name": "名称",
+            "topic": "MQTT topic",
+            "payload_online": "在线 payload（可选）",
+            "payload_offline": "离线 payload（可选）"
+          },
+          "data_description": {
+            "name": "实体名称。",
+            "topic": "要监控的 topic，不能使用通配符（# 或 +）。",
+            "payload_online": "表示在线的值。其他任何值都视为离线。",
+            "payload_offline": "表示离线的值。其他任何值都视为在线。"
+          }
+        },
+        "reconfigure": {
+          "title": "更改 topic",
+          "data": {
+            "name": "名称",
+            "topic": "MQTT topic",
+            "payload_online": "在线 payload（可选）",
+            "payload_offline": "离线 payload（可选）"
+          },
+          "data_description": {
+            "name": "实体名称。",
+            "topic": "要监控的 topic，不能使用通配符（# 或 +）。",
+            "payload_online": "表示在线的值。其他任何值都视为离线。",
+            "payload_offline": "表示离线的值。其他任何值都视为在线。"
+          }
+        }
+      },
+      "error": {
+        "invalid_topic": "无效的 MQTT topic。不允许使用通配符（# 和 +）。",
+        "already_configured": "此 topic 已在监控中。"
+      },
+      "abort": {
+        "reconfigure_successful": "Topic 已更改。"
+      }
+    }
+  }
+}

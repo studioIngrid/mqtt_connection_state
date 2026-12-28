@@ -1,0 +1,104 @@
+{
+  "title": "MQTT connection state",
+  "config": {
+    "step": {
+      "user": {
+        "title": "MQTT connection state",
+        "description": "Настройка MQTT connection state. Затем добавьте устройства через *Добавить устройство*; новые MQTT-устройства также предлагаются автоматически."
+      },
+      "from_discovery": {
+        "title": "MQTT connection state",
+        "description": "Настроить из обнаруженного устройства: \"{device_name}\".\nTopic: \"{connection_topic}\"."
+      }
+    },
+    "error": {
+      "unknown": "Произошла неизвестная ошибка",
+      "device_unknown": "Неизвестное устройство, измените выбор.",
+      "no_connection_topic": "Не найден topic, оканчивающийся на /availability или /status",
+      "already_configured": "Это устройство уже отслеживается."
+    },
+    "abort": {
+      "device_added": "Устройство добавлено.",
+      "not_configured": "Сначала настройте интеграцию.",
+      "already_configured": "Уже настроено"
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "connection_state": {
+        "name": "Соединение",
+        "state": {
+          "on": "Подключено",
+          "off": "Отключено"
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "device": {
+      "initiate_flow": {
+        "user": "Добавить устройство"
+      },
+      "entry_type": "Устройство",
+      "step": {
+        "user": {
+          "title": "Устройство",
+          "data": {
+            "device_id": "Устройство"
+          }
+        }
+      },
+      "error": {
+        "already_configured": "Это устройство уже отслеживается.",
+        "device_unknown": "Неизвестное устройство, измените выбор.",
+        "no_connection_topic": "Не найден topic, оканчивающийся на /availability или /status"
+      },
+      "abort": {}
+    },
+    "topic": {
+      "initiate_flow": {
+        "user": "Добавить topic"
+      },
+      "entry_type": "Topic",
+      "step": {
+        "user": {
+          "title": "MQTT-topic",
+          "data": {
+            "name": "Название",
+            "topic": "MQTT-topic",
+            "payload_online": "Payload «онлайн» (необязательно)",
+            "payload_offline": "Payload «офлайн» (необязательно)"
+          },
+          "data_description": {
+            "name": "Название сущности.",
+            "topic": "Topic для отслеживания, без подстановочных символов (# или +).",
+            "payload_online": "Значение, означающее онлайн. Всё остальное считается офлайн.",
+            "payload_offline": "Значение, означающее офлайн. Всё остальное считается онлайн."
+          }
+        },
+        "reconfigure": {
+          "title": "Изменить topic",
+          "data": {
+            "name": "Название",
+            "topic": "MQTT-topic",
+            "payload_online": "Payload «онлайн» (необязательно)",
+            "payload_offline": "Payload «офлайн» (необязательно)"
+          },
+          "data_description": {
+            "name": "Название сущности.",
+            "topic": "Topic для отслеживания, без подстановочных символов (# или +).",
+            "payload_online": "Значение, означающее онлайн. Всё остальное считается офлайн.",
+            "payload_offline": "Значение, означающее офлайн. Всё остальное считается онлайн."
+          }
+        }
+      },
+      "error": {
+        "invalid_topic": "Недопустимый MQTT-topic. Подстановочные символы (# и +) не разрешены.",
+        "already_configured": "Этот topic уже отслеживается."
+      },
+      "abort": {
+        "reconfigure_successful": "Topic изменён."
+      }
+    }
+  }
+}

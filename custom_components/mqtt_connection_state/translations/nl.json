@@ -4,10 +4,7 @@
     "step": {
       "user": {
         "title": "MQTT connection state",
-        "description": "Kies een apparaat om te configureren.",
-        "data": {
-          "device_id": "Apparaat"
-        }
+        "description": "MQTT connection state instellen. Voeg daarna apparaten toe met *Apparaat toevoegen*; nieuwe MQTT-apparaten worden ook automatisch aangeboden."
       },
       "from_discovery": {
         "title": "MQTT connection state",
@@ -17,7 +14,13 @@
     "error": {
       "unknown": "Er is een onbekende fout opgetreden",
       "device_unknown": "Dit is een onbekend apparaat, wijzig alstublieft uw selectie.",
-      "no_connection_topic": "Geen topic gevonden dat eindigt op /availability of /status"
+      "no_connection_topic": "Geen topic gevonden dat eindigt op /availability of /status",
+      "already_configured": "Dit apparaat wordt al bewaakt."
+    },
+    "abort": {
+      "device_added": "Apparaat toegevoegd.",
+      "not_configured": "Stel eerst de integratie in.",
+      "already_configured": "Al geconfigureerd"
     }
   },
   "entity": {
@@ -31,17 +34,70 @@
       }
     }
   },
-  "issues": {
-    "orphaned_device": {
-      "title": "Verbindingsstatus sensor zonder primair apparaat",
-      "description": "De verbindingsstatus sensor voor \"{name}\" is niet langer gekoppeld aan het primaire apparaat. Deze moet worden verwijderd of het primaire apparaat opnieuw geconfigureerd.",
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "title": "Niet gekoppelde verbindingsstatus sensor",
-            "description": "Klik op verzenden om de verbindingsstatus sensor voor \"{name}\" te verwijderen."
+  "config_subentries": {
+    "device": {
+      "initiate_flow": {
+        "user": "Apparaat toevoegen"
+      },
+      "entry_type": "Apparaat",
+      "step": {
+        "user": {
+          "title": "Apparaat",
+          "data": {
+            "device_id": "Apparaat"
           }
         }
+      },
+      "error": {
+        "already_configured": "Dit apparaat wordt al bewaakt.",
+        "device_unknown": "Dit is een onbekend apparaat, wijzig alstublieft uw selectie.",
+        "no_connection_topic": "Geen topic gevonden dat eindigt op /availability of /status"
+      },
+      "abort": {}
+    },
+    "topic": {
+      "initiate_flow": {
+        "user": "Topic toevoegen"
+      },
+      "entry_type": "Topic",
+      "step": {
+        "user": {
+          "title": "MQTT-topic",
+          "data": {
+            "name": "Naam",
+            "topic": "MQTT-topic",
+            "payload_online": "Online-payload (optioneel)",
+            "payload_offline": "Offline-payload (optioneel)"
+          },
+          "data_description": {
+            "name": "Naam van de entiteit.",
+            "topic": "Het topic om te volgen, zonder jokertekens (# of +).",
+            "payload_online": "Waarde die online betekent. Al het andere telt als offline.",
+            "payload_offline": "Waarde die offline betekent. Al het andere telt als online."
+          }
+        },
+        "reconfigure": {
+          "title": "Topic wijzigen",
+          "data": {
+            "name": "Naam",
+            "topic": "MQTT-topic",
+            "payload_online": "Online-payload (optioneel)",
+            "payload_offline": "Offline-payload (optioneel)"
+          },
+          "data_description": {
+            "name": "Naam van de entiteit.",
+            "topic": "Het topic om te volgen, zonder jokertekens (# of +).",
+            "payload_online": "Waarde die online betekent. Al het andere telt als offline.",
+            "payload_offline": "Waarde die offline betekent. Al het andere telt als online."
+          }
+        }
+      },
+      "error": {
+        "invalid_topic": "Ongeldig MQTT-topic. Jokertekens (# en +) zijn niet toegestaan.",
+        "already_configured": "Dit topic wordt al bewaakt."
+      },
+      "abort": {
+        "reconfigure_successful": "Topic gewijzigd."
       }
     }
   }
