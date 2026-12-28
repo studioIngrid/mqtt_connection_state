@@ -4,10 +4,7 @@
     "step": {
       "user": {
         "title": "MQTT anslutningsstatus",
-        "description": "Välj en enhet att konfigurera.",
-        "data": {
-          "device_id": "Enhet"
-        }
+        "description": "Konfigurera MQTT connection state. Lägg sedan till enheter med *Lägg till enhet*; nya MQTT-enheter erbjuds också automatiskt."
       },
       "from_discovery": {
         "title": "MQTT anslutningsstatus",
@@ -17,7 +14,13 @@
     "error": {
       "unknown": "Ett okänt fel inträffade",
       "device_unknown": "Detta är en okänd enhet, vänligen ändra ditt val.",
-      "no_connection_topic": "Inget ämne hittades som slutar på /availability eller /state"
+      "no_connection_topic": "Inget ämne hittades som slutar på /availability eller /status",
+      "already_configured": "Den här enheten övervakas redan."
+    },
+    "abort": {
+      "device_added": "Enhet tillagd.",
+      "not_configured": "Konfigurera integrationen först.",
+      "already_configured": "Redan konfigurerad"
     }
   },
   "entity": {
@@ -31,17 +34,70 @@
       }
     }
   },
-  "issues": {
-    "duplicate_entries": {
-      "title": "Dubbletter av konfigurationsposter",
-      "description": "MQTT anslutningsstatus har {count} dubbletter av konfigurationsposter. De skapades av identifieringen efter att Home Assistant 2026.8-uppdateringen ändrade enheternas identifierare. Att åtgärda detta tar bort de extra posterna och behåller en per enhet; anslutningssensorerna som blir kvar är redan kopplade till rätt enheter och inget annat ändras. Kör först åtgärden \"MQTT anslutningsstatus: Ta bort dubbletter av konfigurationsposter\" med testkörning aktiverad för att se hela listan.",
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "title": "Ta bort dubbletter av konfigurationsposter",
-            "description": "Klicka på Skicka för att ta bort de dubbletter som den här integrationen skapade efter Home Assistant 2026.8-uppdateringen. En post per enhet behålls."
+  "config_subentries": {
+    "device": {
+      "initiate_flow": {
+        "user": "Lägg till enhet"
+      },
+      "entry_type": "Enhet",
+      "step": {
+        "user": {
+          "title": "Enhet",
+          "data": {
+            "device_id": "Enhet"
           }
         }
+      },
+      "error": {
+        "already_configured": "Den här enheten övervakas redan.",
+        "device_unknown": "Detta är en okänd enhet, vänligen ändra ditt val.",
+        "no_connection_topic": "Inget ämne hittades som slutar på /availability eller /status"
+      },
+      "abort": {}
+    },
+    "topic": {
+      "initiate_flow": {
+        "user": "Lägg till topic"
+      },
+      "entry_type": "Topic",
+      "step": {
+        "user": {
+          "title": "MQTT-topic",
+          "data": {
+            "name": "Namn",
+            "topic": "MQTT-topic",
+            "payload_online": "Online-payload (valfritt)",
+            "payload_offline": "Offline-payload (valfritt)"
+          },
+          "data_description": {
+            "name": "Entitetens namn.",
+            "topic": "Topic att bevaka, utan jokertecken (# eller +).",
+            "payload_online": "Värde som betyder online. Allt annat räknas som offline.",
+            "payload_offline": "Värde som betyder offline. Allt annat räknas som online."
+          }
+        },
+        "reconfigure": {
+          "title": "Ändra topic",
+          "data": {
+            "name": "Namn",
+            "topic": "MQTT-topic",
+            "payload_online": "Online-payload (valfritt)",
+            "payload_offline": "Offline-payload (valfritt)"
+          },
+          "data_description": {
+            "name": "Entitetens namn.",
+            "topic": "Topic att bevaka, utan jokertecken (# eller +).",
+            "payload_online": "Värde som betyder online. Allt annat räknas som offline.",
+            "payload_offline": "Värde som betyder offline. Allt annat räknas som online."
+          }
+        }
+      },
+      "error": {
+        "invalid_topic": "Ogiltigt MQTT-topic. Jokertecken (# och +) tillåts inte.",
+        "already_configured": "Det här topic bevakas redan."
+      },
+      "abort": {
+        "reconfigure_successful": "Topic ändrat."
       }
     }
   }

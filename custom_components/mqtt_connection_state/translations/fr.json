@@ -1,0 +1,104 @@
+{
+  "title": "MQTT connection state",
+  "config": {
+    "step": {
+      "user": {
+        "title": "MQTT connection state",
+        "description": "Configurer MQTT connection state. Ajoutez ensuite des appareils avec *Ajouter un appareil* ; les nouveaux appareils MQTT sont aussi proposés automatiquement."
+      },
+      "from_discovery": {
+        "title": "MQTT connection state",
+        "description": "Configurer à partir de l'appareil découvert : \"{device_name}\".\nTopic : \"{connection_topic}\"."
+      }
+    },
+    "error": {
+      "unknown": "Une erreur inconnue s'est produite",
+      "device_unknown": "Cet appareil est inconnu, veuillez modifier votre sélection.",
+      "no_connection_topic": "Aucun topic se terminant par /availability ou /status trouvé",
+      "already_configured": "Cet appareil est déjà surveillé."
+    },
+    "abort": {
+      "device_added": "Appareil ajouté.",
+      "not_configured": "Configurez d'abord l'intégration.",
+      "already_configured": "Déjà configuré"
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "connection_state": {
+        "name": "Connexion",
+        "state": {
+          "on": "Connecté",
+          "off": "Déconnecté"
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "device": {
+      "initiate_flow": {
+        "user": "Ajouter un appareil"
+      },
+      "entry_type": "Appareil",
+      "step": {
+        "user": {
+          "title": "Appareil",
+          "data": {
+            "device_id": "Appareil"
+          }
+        }
+      },
+      "error": {
+        "already_configured": "Cet appareil est déjà surveillé.",
+        "device_unknown": "Cet appareil est inconnu, veuillez modifier votre sélection.",
+        "no_connection_topic": "Aucun topic se terminant par /availability ou /status trouvé"
+      },
+      "abort": {}
+    },
+    "topic": {
+      "initiate_flow": {
+        "user": "Ajouter un topic"
+      },
+      "entry_type": "Topic",
+      "step": {
+        "user": {
+          "title": "Topic MQTT",
+          "data": {
+            "name": "Nom",
+            "topic": "Topic MQTT",
+            "payload_online": "Payload en ligne (facultatif)",
+            "payload_offline": "Payload hors ligne (facultatif)"
+          },
+          "data_description": {
+            "name": "Nom de l'entité.",
+            "topic": "Le topic à surveiller, sans caractères génériques (# ou +).",
+            "payload_online": "Valeur signifiant en ligne. Tout le reste compte comme hors ligne.",
+            "payload_offline": "Valeur signifiant hors ligne. Tout le reste compte comme en ligne."
+          }
+        },
+        "reconfigure": {
+          "title": "Modifier le topic",
+          "data": {
+            "name": "Nom",
+            "topic": "Topic MQTT",
+            "payload_online": "Payload en ligne (facultatif)",
+            "payload_offline": "Payload hors ligne (facultatif)"
+          },
+          "data_description": {
+            "name": "Nom de l'entité.",
+            "topic": "Le topic à surveiller, sans caractères génériques (# ou +).",
+            "payload_online": "Valeur signifiant en ligne. Tout le reste compte comme hors ligne.",
+            "payload_offline": "Valeur signifiant hors ligne. Tout le reste compte comme en ligne."
+          }
+        }
+      },
+      "error": {
+        "invalid_topic": "Topic MQTT invalide. Les caractères génériques (# et +) ne sont pas autorisés.",
+        "already_configured": "Ce topic est déjà surveillé."
+      },
+      "abort": {
+        "reconfigure_successful": "Topic modifié."
+      }
+    }
+  }
+}

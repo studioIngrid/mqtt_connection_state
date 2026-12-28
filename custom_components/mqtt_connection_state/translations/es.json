@@ -1,0 +1,104 @@
+{
+  "title": "MQTT connection state",
+  "config": {
+    "step": {
+      "user": {
+        "title": "MQTT connection state",
+        "description": "Configurar MQTT connection state. Después añade dispositivos con *Añadir dispositivo*; los nuevos dispositivos MQTT también se ofrecen automáticamente."
+      },
+      "from_discovery": {
+        "title": "MQTT connection state",
+        "description": "Configurar desde el dispositivo descubierto: \"{device_name}\".\nTopic: \"{connection_topic}\"."
+      }
+    },
+    "error": {
+      "unknown": "Se ha producido un error desconocido",
+      "device_unknown": "Este dispositivo es desconocido, cambia tu selección.",
+      "no_connection_topic": "No se encontró ningún topic que termine en /availability o /status",
+      "already_configured": "Este dispositivo ya se está supervisando."
+    },
+    "abort": {
+      "device_added": "Dispositivo añadido.",
+      "not_configured": "Configura primero la integración.",
+      "already_configured": "Ya configurado"
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "connection_state": {
+        "name": "Conexión",
+        "state": {
+          "on": "Conectado",
+          "off": "Desconectado"
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "device": {
+      "initiate_flow": {
+        "user": "Añadir dispositivo"
+      },
+      "entry_type": "Dispositivo",
+      "step": {
+        "user": {
+          "title": "Dispositivo",
+          "data": {
+            "device_id": "Dispositivo"
+          }
+        }
+      },
+      "error": {
+        "already_configured": "Este dispositivo ya se está supervisando.",
+        "device_unknown": "Este dispositivo es desconocido, cambia tu selección.",
+        "no_connection_topic": "No se encontró ningún topic que termine en /availability o /status"
+      },
+      "abort": {}
+    },
+    "topic": {
+      "initiate_flow": {
+        "user": "Añadir topic"
+      },
+      "entry_type": "Topic",
+      "step": {
+        "user": {
+          "title": "Topic MQTT",
+          "data": {
+            "name": "Nombre",
+            "topic": "Topic MQTT",
+            "payload_online": "Payload de conectado (opcional)",
+            "payload_offline": "Payload de desconectado (opcional)"
+          },
+          "data_description": {
+            "name": "Nombre de la entidad.",
+            "topic": "El topic a vigilar, sin comodines (# o +).",
+            "payload_online": "Valor que significa conectado. Cualquier otro cuenta como desconectado.",
+            "payload_offline": "Valor que significa desconectado. Cualquier otro cuenta como conectado."
+          }
+        },
+        "reconfigure": {
+          "title": "Cambiar topic",
+          "data": {
+            "name": "Nombre",
+            "topic": "Topic MQTT",
+            "payload_online": "Payload de conectado (opcional)",
+            "payload_offline": "Payload de desconectado (opcional)"
+          },
+          "data_description": {
+            "name": "Nombre de la entidad.",
+            "topic": "El topic a vigilar, sin comodines (# o +).",
+            "payload_online": "Valor que significa conectado. Cualquier otro cuenta como desconectado.",
+            "payload_offline": "Valor que significa desconectado. Cualquier otro cuenta como conectado."
+          }
+        }
+      },
+      "error": {
+        "invalid_topic": "Topic MQTT no válido. No se permiten comodines (# y +).",
+        "already_configured": "Este topic ya se está supervisando."
+      },
+      "abort": {
+        "reconfigure_successful": "Topic cambiado."
+      }
+    }
+  }
+}

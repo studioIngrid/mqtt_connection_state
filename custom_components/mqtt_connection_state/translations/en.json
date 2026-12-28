@@ -4,10 +4,7 @@
     "step": {
       "user": {
         "title": "MQTT connection state",
-        "description": "Choose a device to configure.",
-        "data": {
-          "device_id": "Device"
-        }
+        "description": "Set up MQTT connection state. Afterwards add devices with *Add device*; new MQTT devices are also offered automatically."
       },
       "from_discovery": {
         "title": "MQTT connection state",
@@ -17,7 +14,13 @@
     "error": {
       "unknown": "An unknown error occurred",
       "device_unknown": "This is an unknown device, please change your selection.",
-      "no_connection_topic": "No topic found ending in /availability or /state"
+      "no_connection_topic": "No topic found ending in /availability or /status",
+      "already_configured": "This device is already being monitored."
+    },
+    "abort": {
+      "device_added": "Device added.",
+      "not_configured": "Set up the integration first.",
+      "already_configured": "Already configured"
     }
   },
   "entity": {
@@ -31,17 +34,70 @@
       }
     }
   },
-  "issues": {
-    "duplicate_entries": {
-      "title": "Duplicate configuration entries",
-      "description": "MQTT connection state has {count} duplicate configuration entries. They were created by discovery after the Home Assistant 2026.8 update changed device identifiers. Fixing this removes the extra entries and keeps one per device; the connection sensors that remain are already linked to the correct devices, and nothing else is changed. To see the exact list first, run the action \"MQTT connection state: Remove duplicate config entries\" with dry run enabled.",
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "title": "Remove duplicate configuration entries",
-            "description": "Click Submit to remove the duplicate entries this integration created after the Home Assistant 2026.8 update. One entry per device is kept."
+  "config_subentries": {
+    "device": {
+      "initiate_flow": {
+        "user": "Add device"
+      },
+      "entry_type": "Device",
+      "step": {
+        "user": {
+          "title": "Device",
+          "data": {
+            "device_id": "Device"
           }
         }
+      },
+      "error": {
+        "already_configured": "This device is already being monitored.",
+        "device_unknown": "This is an unknown device, please change your selection.",
+        "no_connection_topic": "No topic found ending in /availability or /status"
+      },
+      "abort": {}
+    },
+    "topic": {
+      "initiate_flow": {
+        "user": "Add topic"
+      },
+      "entry_type": "Topic",
+      "step": {
+        "user": {
+          "title": "MQTT topic",
+          "data": {
+            "name": "Name",
+            "topic": "MQTT topic",
+            "payload_online": "Online payload (optional)",
+            "payload_offline": "Offline payload (optional)"
+          },
+          "data_description": {
+            "name": "Name of the entity.",
+            "topic": "The topic to watch, without wildcards (# or +).",
+            "payload_online": "Value that means online. Anything else counts as offline.",
+            "payload_offline": "Value that means offline. Anything else counts as online."
+          }
+        },
+        "reconfigure": {
+          "title": "Change topic",
+          "data": {
+            "name": "Name",
+            "topic": "MQTT topic",
+            "payload_online": "Online payload (optional)",
+            "payload_offline": "Offline payload (optional)"
+          },
+          "data_description": {
+            "name": "Name of the entity.",
+            "topic": "The topic to watch, without wildcards (# or +).",
+            "payload_online": "Value that means online. Anything else counts as offline.",
+            "payload_offline": "Value that means offline. Anything else counts as online."
+          }
+        }
+      },
+      "error": {
+        "invalid_topic": "Invalid MQTT topic. Wildcards (# and +) are not allowed.",
+        "already_configured": "This topic is already being monitored."
+      },
+      "abort": {
+        "reconfigure_successful": "Topic changed."
       }
     }
   }

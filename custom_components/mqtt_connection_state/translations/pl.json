@@ -1,0 +1,104 @@
+{
+  "title": "MQTT connection state",
+  "config": {
+    "step": {
+      "user": {
+        "title": "MQTT connection state",
+        "description": "Skonfiguruj MQTT connection state. Następnie dodaj urządzenia przez *Dodaj urządzenie*; nowe urządzenia MQTT są też oferowane automatycznie."
+      },
+      "from_discovery": {
+        "title": "MQTT connection state",
+        "description": "Skonfiguruj z wykrytego urządzenia: \"{device_name}\".\nTopic: \"{connection_topic}\"."
+      }
+    },
+    "error": {
+      "unknown": "Wystąpił nieznany błąd",
+      "device_unknown": "To urządzenie jest nieznane, zmień wybór.",
+      "no_connection_topic": "Nie znaleziono topicu kończącego się na /availability lub /status",
+      "already_configured": "To urządzenie jest już monitorowane."
+    },
+    "abort": {
+      "device_added": "Dodano urządzenie.",
+      "not_configured": "Najpierw skonfiguruj integrację.",
+      "already_configured": "Już skonfigurowano"
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "connection_state": {
+        "name": "Połączenie",
+        "state": {
+          "on": "Połączono",
+          "off": "Rozłączono"
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "device": {
+      "initiate_flow": {
+        "user": "Dodaj urządzenie"
+      },
+      "entry_type": "Urządzenie",
+      "step": {
+        "user": {
+          "title": "Urządzenie",
+          "data": {
+            "device_id": "Urządzenie"
+          }
+        }
+      },
+      "error": {
+        "already_configured": "To urządzenie jest już monitorowane.",
+        "device_unknown": "To urządzenie jest nieznane, zmień wybór.",
+        "no_connection_topic": "Nie znaleziono topicu kończącego się na /availability lub /status"
+      },
+      "abort": {}
+    },
+    "topic": {
+      "initiate_flow": {
+        "user": "Dodaj topic"
+      },
+      "entry_type": "Topic",
+      "step": {
+        "user": {
+          "title": "Topic MQTT",
+          "data": {
+            "name": "Nazwa",
+            "topic": "Topic MQTT",
+            "payload_online": "Payload online (opcjonalnie)",
+            "payload_offline": "Payload offline (opcjonalnie)"
+          },
+          "data_description": {
+            "name": "Nazwa encji.",
+            "topic": "Topic do monitorowania, bez znaków wieloznacznych (# lub +).",
+            "payload_online": "Wartość oznaczająca online. Wszystko inne to offline.",
+            "payload_offline": "Wartość oznaczająca offline. Wszystko inne to online."
+          }
+        },
+        "reconfigure": {
+          "title": "Zmień topic",
+          "data": {
+            "name": "Nazwa",
+            "topic": "Topic MQTT",
+            "payload_online": "Payload online (opcjonalnie)",
+            "payload_offline": "Payload offline (opcjonalnie)"
+          },
+          "data_description": {
+            "name": "Nazwa encji.",
+            "topic": "Topic do monitorowania, bez znaków wieloznacznych (# lub +).",
+            "payload_online": "Wartość oznaczająca online. Wszystko inne to offline.",
+            "payload_offline": "Wartość oznaczająca offline. Wszystko inne to online."
+          }
+        }
+      },
+      "error": {
+        "invalid_topic": "Nieprawidłowy topic MQTT. Znaki wieloznaczne (# i +) są niedozwolone.",
+        "already_configured": "Ten topic jest już monitorowany."
+      },
+      "abort": {
+        "reconfigure_successful": "Zmieniono topic."
+      }
+    }
+  }
+}
