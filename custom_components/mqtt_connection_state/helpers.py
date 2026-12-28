@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 import json
 import logging
+import re
 from types import MappingProxyType
 from typing import Any
 
@@ -138,7 +139,103 @@ def find_device_id_by_topic(hass: HomeAssistant, topic: str | None) -> str | Non
     return None
 
 
+Z2M_IDENTIFIER = re.compile(r"^zigbee2mqtt_(0x[0-9a-fA-F]+)$")
+
+
+def parse_bridge_devices(payload: Any) -> dict[str, tuple[str, bool]] | None:
+    """Return ieee address -> (friendly name, disabled) from a bridge/devices payload."""
+    try:
+        data = json.loads(payload)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(data, list):
+        return None
+    return {
+        item["ieee_address"].lower(): (
+            item["friendly_name"],
+            item.get("disabled") is True,
+        )
+        for item in data
+        if isinstance(item, dict)
+        and isinstance(item.get("ieee_address"), str)
+        and isinstance(item.get("friendly_name"), str)
+    }
+
+
+@callback
+def async_store_bridge_devices(
+    hass: HomeAssistant, base: str, devices: dict[str, tuple[str, bool]]
+) -> None:
+    """Remember what a Zigbee2MQTT bridge reports (retained bridge/devices)."""
+    hass.data.setdefault(DOMAIN, {}).setdefault("z2m_devices", {})[base] = devices
+
+
+def z2m_device_info(
+    hass: HomeAssistant, device_id: str
+) -> tuple[str, str, bool] | None:
+    """Return (base topic, friendly name, disabled) of a Zigbee2MQTT device.
+
+    Matched on the ieee address in the MQTT identifier; None for anything else.
+    """
+    device = dr.async_get(hass).async_get(device_id, include_composite_devices=False)
+    if device is None:
+        return None
+    for domain, value in device.identifiers:
+        if domain != "mqtt" or not (match := Z2M_IDENTIFIER.match(value)):
+            continue
+        ieee = match.group(1).lower()
+        for base, devices in hass.data.get(DOMAIN, {}).get("z2m_devices", {}).items():
+            if ieee in devices:
+                name, disabled = devices[ieee]
+                return base, name, disabled
+    return None
+
+
+def _bases_with_availability(hass: HomeAssistant) -> set[str]:
+    """Return the Zigbee2MQTT base topics known to publish availability."""
+    bases: set[str] = hass.data.setdefault(DOMAIN, {}).setdefault(
+        "availability_bases", set()
+    )
+    entry = main_entry(hass)
+    if entry is not None:
+        for subentry in entry.subentries.values():
+            topic = subentry.data.get(CONF_TOPIC)
+            if isinstance(topic, str) and topic.endswith("/availability"):
+                bases.add(topic.split("/", 1)[0])
+    return bases
+
+
 def find_connection_topic(
+    hass: HomeAssistant,
+    device_id: str,
+    *,
+    log: bool = True,
+) -> str | None:
+    """Find the connection topic of a device.
+
+    First via the topics the device's MQTT entities subscribe to. A Zigbee2MQTT
+    device without such an entity (disabled in Z2M or in Home Assistant, or only
+    entities without availability such as last_seen) gets the topic built from
+    the friendly name in bridge/devices, when that bridge publishes availability.
+    """
+    topic = _find_topic_in_entities(hass, device_id, log=log)
+    if topic:
+        if topic.endswith("/availability"):
+            _bases_with_availability(hass).add(topic.split("/", 1)[0])
+        return topic
+
+    if (info := z2m_device_info(hass, device_id)) is None:
+        return None
+    base, name, disabled = info
+    if not disabled and base not in _bases_with_availability(hass):
+        return None
+    topic = f"{base}/{name}/availability"
+    if log:
+        _LOGGER.debug("Derived connection topic from Zigbee2MQTT: %s", topic)
+    return topic
+
+
+def _find_topic_in_entities(
     hass: HomeAssistant,
     device_id: str,
     *,

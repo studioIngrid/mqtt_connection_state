@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 
@@ -44,7 +45,12 @@ from .const import (
     SUBENTRY_TYPE_TOPIC,
 )
 from .discovery import async_discover_devices, async_trigger_discovery
-from .helpers import main_entry, resolve_source_device_id
+from .helpers import (
+    async_store_bridge_devices,
+    main_entry,
+    parse_bridge_devices,
+    resolve_source_device_id,
+)
 from .migration import (
     async_migrate_composite_device_ids,
     async_migrate_legacy_entries,
@@ -83,10 +89,15 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         _LOGGER.error("MQTT integration not available")
         return False
 
+    discovery_lock = asyncio.Lock()
+
     async def _async_discovery(now=None) -> None:
         if main_entry(hass) is None:
             return
-        async_trigger_discovery(hass, await async_discover_devices(hass))
+        if discovery_lock.locked():
+            return
+        async with discovery_lock:
+            async_trigger_discovery(hass, await async_discover_devices(hass))
 
     @callback
     def _on_bridge_state(message: models.ReceiveMessage) -> None:
@@ -108,6 +119,19 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         "+/bridge/state",
         _on_bridge_state,
     )
+
+    async def _on_bridge_devices(message: models.ReceiveMessage) -> None:
+        devices = await hass.async_add_executor_job(
+            parse_bridge_devices, message.payload
+        )
+        if devices is None:
+            _LOGGER.debug("Ignoring %s: not a list of devices", message.topic)
+            return
+        async_store_bridge_devices(hass, message.topic.split("/", 1)[0], devices)
+        # Devices without an availability entity are found through this list.
+        hass.async_create_task(_async_discovery())
+
+    await async_subscribe(hass, "+/bridge/devices", _on_bridge_devices)
 
     async_track_time_interval(
         hass, _async_discovery, CONF_DISCOVERY_INTERVAL, cancel_on_shutdown=True

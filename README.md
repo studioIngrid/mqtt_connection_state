@@ -62,7 +62,10 @@ The Marketplace is recommended, as it provides update notifications.
 ### 🐝 Zigbee2MQTT
 
 Availability is **disabled by default** in Zigbee2MQTT.
-If no availability topic is published, the device will **not** be discovered.
+If Home Assistant finds no availability topic for a device, the topic is built from the
+friendly name in `bridge/devices` (matched on the ieee address), but only for bridges that
+publish availability for other devices or for devices disabled in Zigbee2MQTT. Without any
+availability the sensor stays `unknown` (or `unavailable` when the device is disabled).
 
 Enable availability via the **web UI** or `configuration.yaml`.
 Official docs:
@@ -181,6 +184,7 @@ Each device gets one entity (diagnostic, attached to the MQTT device): `binary_s
   * `disabled`: the `disabled` flag of the device in Zigbee2MQTT
 * The sensor is **offline** when Zigbee2MQTT no longer knows the device, even though the retained availability message still says online
 * The sensor is **unavailable** when the device is disabled in Zigbee2MQTT, or when its Home Assistant device is gone
+* Devices disabled in Zigbee2MQTT get a sensor too, also when the device is disabled in Home Assistant (then the sensor is not linked to the device, so it stays visible)
 * Entity values can be translated to the users defined language
 * Entity names are translated to the server general language
 * Currently supported languages: **EN**, **DE**, **FR**, **NL**, **ZH (Hans)**, **ES**, **IT**, **RU**, **PL**, **PT** and **SV**

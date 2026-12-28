@@ -115,7 +115,11 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
         # this helper entity directly to the source integration's device instead
         # of declaring a DeviceInfo that carries that device's identifiers, which
         # would fork a duplicate, config-entry-owned device.
-        self.device_entry = device_registry.async_get(device_id)
+        device = device_registry.async_get(device_id)
+        # A device disabled in Home Assistant would disable its entities too; the
+        # sensor must stay visible (as unavailable), so it is not linked then.
+        self._device_disabled = bool(device and device.disabled)
+        self.device_entry = None if self._device_disabled else device
 
         self._attr_unique_id = f"{subentry.subentry_id}_connection_state"
         self._attr_is_on = None
@@ -214,6 +218,15 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
                 return
 
             new_device_entry = device_registry.async_get(self._device_id)
+            if new_device_entry and (new_device_entry.disabled != self._device_disabled):
+                # Link or unlink the sensor to match the enabled state.
+                _LOGGER.info(
+                    "%s was %s in Home Assistant, reloading",
+                    self._device_name,
+                    "disabled" if new_device_entry.disabled else "enabled",
+                )
+                self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
+                return
             if (
                 new_device_entry.config_entry_id if new_device_entry else None
             ) is None:
