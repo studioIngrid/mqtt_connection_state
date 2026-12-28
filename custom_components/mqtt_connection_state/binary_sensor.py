@@ -97,6 +97,7 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
 
         self.hass = hass
         self._startup_listener = None
+        self._state_known = False
         self.entry = entry
         self.subentry = subentry
         self.entity_id = async_generate_entity_id(
@@ -543,6 +544,14 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
             )
             self.async_write_ha_state()
 
+            # The first known state after a restart or reload comes from the
+            # replayed retained message, so it is not a change: no event.
+            was_known = self._state_known
+            if self._attr_is_on is not None:
+                self._state_known = True
+            if not was_known:
+                return
+
             event_data = {
                 "topic": state_topic,
                 "state": "online" if self._attr_is_on else "offline",
@@ -651,7 +660,8 @@ class MqttTopicSensorEntity(BinarySensorEntity):
             return
         _LOGGER.debug("%s is now %s", self.name, state or "unavailable")
         self.async_write_ha_state()
-        if state is not None:
+        # The first known state is not a change, see _notify_change.
+        if state is not None and old_state is not None:
             self.hass.bus.async_fire(
                 DOMAIN + "_changed",
                 {

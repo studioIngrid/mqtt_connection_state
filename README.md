@@ -197,6 +197,7 @@ Use actions to list devices and confirm them in bulk. See [Actions](#actions).
 ### 🔔 Events
 
 An event is fired on **every connection state change**, enabling flexible and scalable automations.
+The first state after a restart or reload is not a change and fires no event.
 
 Example of event format:
 
