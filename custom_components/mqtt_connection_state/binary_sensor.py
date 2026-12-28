@@ -100,6 +100,7 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
         self._unsub_device = None
         self._unsub_bridge = None
         self._message_received = None
+        self._bridge_recheck_task: asyncio.Task | None = None
         self._last_mqtt_message: datetime | None = None
 
         # Zigbee2MQTT keeps the retained availability message ("online") on the
@@ -186,7 +187,9 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
                     return
                 # Wait in a background task: MQTT message callbacks run as tracked
                 # tasks, so sleeping here blocked Home Assistant startup for ~59 s.
-                self.hass.async_create_background_task(
+                if self._bridge_recheck_task:
+                    self._bridge_recheck_task.cancel()
+                self._bridge_recheck_task = self.hass.async_create_background_task(
                     _async_bridge_recheck(message.topic),
                     f"mqtt_connection_state bridge recheck {self.entity_id}",
                 )
@@ -204,7 +207,7 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
             _LOGGER.debug(
                 "Bridge online on %s, check topic of %s",
                 topic,
-                self.device_entry.name,
+                self._device_name,
             )
             self.hass.async_create_task(_async_delayed_resolve())
 
@@ -340,6 +343,10 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
         if self._unsub_bridge:
             self._unsub_bridge()
             self._unsub_bridge = None
+
+        if self._bridge_recheck_task:
+            self._bridge_recheck_task.cancel()
+            self._bridge_recheck_task = None
 
     def _handle_message_updates(self, state_topic, state_message: str | None) -> None:
         old_state = self._attr_is_on
