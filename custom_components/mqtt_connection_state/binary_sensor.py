@@ -14,17 +14,29 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
 )
 from homeassistant.components.mqtt import async_subscribe, models
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EntityCategory
 from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity import async_generate_entity_id
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.event import async_track_device_registry_updated_event
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_device_registry_updated_event,
+)
 
-from .const import CONF_DEVICE_ID, CONF_TOPIC, DOMAIN
+from .const import (
+    CONF_DEVICE_ID,
+    CONF_PAYLOAD_OFFLINE,
+    CONF_PAYLOAD_ONLINE,
+    CONF_TOPIC,
+    DOMAIN,
+    SUBENTRY_TYPE_DEVICE,
+    SUBENTRY_TYPE_TOPIC,
+)
 from .helpers import (
     find_connection_topic,
+    find_device_id_by_topic,
     process_message_payload,
     resolve_source_device_id,
 )
@@ -32,8 +44,11 @@ from .helpers import (
 _LOGGER = logging.getLogger(__name__)
 
 
-def _friendly_names(payload: Any) -> set[str] | None:
-    """Return the friendly names from a Z2M bridge/devices or bridge/groups payload."""
+def _friendly_names(payload: Any) -> dict[str, bool] | None:
+    """Return friendly name -> disabled from a Z2M bridge/devices or bridge/groups payload.
+
+    Groups have no ``disabled`` field and count as enabled.
+    """
     try:
         data = json.loads(payload)
     except (TypeError, ValueError):
@@ -41,7 +56,7 @@ def _friendly_names(payload: Any) -> set[str] | None:
     if not isinstance(data, list):
         return None
     return {
-        item["friendly_name"]
+        item["friendly_name"]: bool(item.get("disabled", False))
         for item in data
         if isinstance(item, dict) and isinstance(item.get("friendly_name"), str)
     }
@@ -53,8 +68,16 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Initialize from the config entry."""
-    # _LOGGER.info("Initialize binary_sensor: %s", entry.title)
-    async_add_entities([MqttConnectionSensorEntity(hass, entry)])
+    for subentry in entry.subentries.values():
+        if subentry.subentry_type == SUBENTRY_TYPE_DEVICE:
+            entity: BinarySensorEntity = MqttConnectionSensorEntity(
+                hass, entry, subentry
+            )
+        elif subentry.subentry_type == SUBENTRY_TYPE_TOPIC:
+            entity = MqttTopicSensorEntity(hass, subentry)
+        else:
+            continue
+        async_add_entities([entity], config_subentry_id=subentry.subentry_id)
 
 
 class MqttConnectionSensorEntity(BinarySensorEntity):
@@ -66,20 +89,23 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
     _attr_has_entity_name = True
     _attr_translation_key = "connection_state"
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+    def __init__(
+        self, hass: HomeAssistant, entry: ConfigEntry, subentry: ConfigSubentry
+    ) -> None:
         """Initialize Sensor."""
-        _LOGGER.debug("Setup Binary Sensor: %s", entry.title)
+        _LOGGER.debug("Setup Binary Sensor: %s", subentry.title)
 
         self.hass = hass
         self._startup_listener = None
         self.entry = entry
+        self.subentry = subentry
         self.entity_id = async_generate_entity_id(
-            BINARY_SENSOR_DOMAIN + ".{}_connection_state", entry.title, hass=hass
+            BINARY_SENSOR_DOMAIN + ".{}_connection_state", subentry.title, hass=hass
         )
 
         # The stored id can be a pre-2026.8 merged-device id; resolve it to the
         # current concrete MQTT device.
-        stored_device_id = entry.data[CONF_DEVICE_ID]
+        stored_device_id = subentry.data[CONF_DEVICE_ID]
         device_id = resolve_source_device_id(hass, stored_device_id) or stored_device_id
         self._device_id = device_id
 
@@ -91,16 +117,15 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
         # would fork a duplicate, config-entry-owned device.
         self.device_entry = device_registry.async_get(device_id)
 
-        self._attr_unique_id = f"{entry.entry_id}_connection_state"
+        self._attr_unique_id = f"{subentry.subentry_id}_connection_state"
         self._attr_is_on = None
         self._attr_available = True
-        self._connection_topic: str | None = entry.data.get(CONF_TOPIC)
+        self._connection_topic: str | None = subentry.data.get(CONF_TOPIC)
 
         self._unsubscribe = None
         self._unsub_device = None
         self._unsub_bridge = None
         self._message_received = None
-        self._bridge_recheck_task: asyncio.Task | None = None
         self._last_mqtt_message: datetime | None = None
 
         # Zigbee2MQTT keeps the retained availability message ("online") on the
@@ -108,16 +133,33 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
         # ever arrives. bridge/devices and bridge/groups (retained) list what
         # Z2M still knows; a name missing from both means the device is gone.
         self._unsub_bridge_lists: list = []
-        self._bridge_names: dict[str, set[str]] = {}
+        self._bridge_names: dict[str, dict[str, bool]] = {}
         self._bridge_missing = False
         self._reported_on: bool | None = None
+        # Disabled in Zigbee2MQTT: the device is switched off on purpose, so
+        # neither "online" nor "offline" is meaningful.
+        self._disabled = False
+        # The device was deleted from the device registry and no device with our
+        # topic has come back (yet).
+        self._device_missing = False
+        self._unsub_registry = None
+        self._relink_pending = False
+        self._unsub_retry = None
+        self._bridge_recheck_task: asyncio.Task | None = None
+
+    @property
+    def available(self) -> bool:
+        """Unavailable while disabled in Zigbee2MQTT or while the device is gone."""
+        return (
+            self._attr_available and not self._disabled and not self._device_missing
+        )
 
     @property
     def _device_name(self) -> str:
         """Best-effort device name for logs and events."""
         if self.device_entry and self.device_entry.name:
             return self.device_entry.name
-        return self.entry.title
+        return self.subentry.title
 
     async def async_added_to_hass(self) -> None:
         """Run when this Entity has been added to HA."""
@@ -140,10 +182,22 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
                     self._unsubscribe = None
 
                 self._connection_topic = new_topic
-                self.hass.config_entries.async_update_entry(
-                    self.entry,
-                    data={**self.entry.data, CONF_TOPIC: new_topic},
-                )
+                current = self.entry.subentries.get(self.subentry.subentry_id)
+                if current is not None:
+                    self.hass.config_entries.async_update_subentry(
+                        self.entry,
+                        current,
+                        data={**current.data, CONF_TOPIC: new_topic},
+                    )
+
+                # The device was renamed or re-paired: what was reported on the old
+                # topic no longer applies, and whether Zigbee2MQTT still knows the
+                # device must be judged against the new name, otherwise a "missing"
+                # verdict about the old name keeps the sensor offline forever.
+                self._reported_on = None
+                self._bridge_missing = False
+                self._disabled = False
+                self._check_bridge_lists()
 
                 self._unsubscribe = await async_subscribe(
                     self.hass,
@@ -223,7 +277,7 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
             )
 
             if not message.payload:
-                self._handle_message_updates(None)
+                self._handle_message_updates(message.topic, None)
                 return
 
             self.hass.async_create_task(message_received_process(message))
@@ -256,6 +310,11 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
             _on_device_registry_updated,
         )
 
+        self._unsub_registry = self.hass.bus.async_listen(
+            dr.EVENT_DEVICE_REGISTRY_UPDATED, self._on_any_device_registry_update
+        )
+        self._async_check_device()
+
         base = self._connection_topic.split("/", 1)[0]
         self._unsub_bridge = await async_subscribe(
             self.hass,
@@ -269,6 +328,7 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
                 _friendly_names, message.payload
             )
             if names is None:
+                _LOGGER.debug("Ignoring %s: not a list of Zigbee2MQTT devices", message.topic)
                 return
             self._bridge_names[kind] = names
             self._check_bridge_lists()
@@ -281,6 +341,81 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
                     _on_bridge_list,
                 )
             )
+
+    @callback
+    def _async_check_device(self) -> None:
+        """Relink by topic when our device is gone, else go unavailable."""
+        if self._unsub_retry:
+            self._unsub_retry()
+            self._unsub_retry = None
+        registry = dr.async_get(self.hass)
+        if registry.async_get(self._device_id, include_composite_devices=False):
+            missing = False
+        else:
+            new_id = find_device_id_by_topic(self.hass, self._connection_topic)
+            if new_id:
+                _LOGGER.info(
+                    "Device %s came back as %s, relinking via topic %s",
+                    self._device_id,
+                    new_id,
+                    self._connection_topic,
+                )
+                current = self.entry.subentries.get(self.subentry.subentry_id)
+                if current is not None:
+                    self.hass.config_entries.async_update_subentry(
+                        self.entry,
+                        current,
+                        data={**current.data, CONF_DEVICE_ID: new_id},
+                        unique_id=new_id,
+                    )
+                er.async_get(self.hass).async_update_entity(
+                    self.entity_id, device_id=new_id
+                )
+                # Setting up again picks up the new device everywhere.
+                self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
+                return
+            missing = True
+            # MQTT discovery may still be running (e.g. right after a start):
+            # keep looking while the device is missing.
+            self._unsub_retry = async_call_later(
+                self.hass, 60, self._async_retry_check_device
+            )
+        if missing != self._device_missing:
+            if missing:
+                _LOGGER.warning(
+                    "Device of %s is gone and no device with topic %s was found, "
+                    "marking unavailable",
+                    self._device_name,
+                    self._connection_topic,
+                )
+            self._device_missing = missing
+            if self.platform:
+                self.async_write_ha_state()
+
+    @callback
+    def _async_retry_check_device(self, _now: datetime) -> None:
+        """Timer callback (must be a @callback to stay on the event loop)."""
+        self._unsub_retry = None
+        self._async_check_device()
+
+    @callback
+    def _on_any_device_registry_update(self, event: Event) -> None:
+        """Re-check when our device is removed or while it is missing."""
+        removed = (
+            event.data.get("action") == "remove"
+            and event.data.get("device_id") == self._device_id
+        )
+        if not (removed or self._device_missing) or self._relink_pending:
+            return
+        self._relink_pending = True
+
+        async def _later() -> None:
+            # Entities of a re-created device are discovered a moment later.
+            await asyncio.sleep(3)
+            self._relink_pending = False
+            self._async_check_device()
+
+        self.hass.async_create_task(_later())
 
     def _z2m_friendly_name(self) -> str | None:
         """Return the Z2M friendly name derived from the connection topic."""
@@ -300,7 +435,12 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
         if not name or name.startswith("bridge"):
             return
         known = name in self._bridge_names["devices"] or name in self._bridge_names["groups"]
+        self._disabled = self._bridge_names["devices"].get(name) is True
         self._set_bridge_missing(not known)
+        # bridge/devices also carries the disabled flag; refresh the attributes
+        # even if the online/offline state itself did not change.
+        if self.hass is not None and self.entity_id and self.platform:
+            self.async_write_ha_state()
 
     def _set_bridge_missing(self, missing: bool) -> None:
         if missing == self._bridge_missing:
@@ -344,6 +484,14 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
             self._unsub_bridge()
             self._unsub_bridge = None
 
+        if self._unsub_registry:
+            self._unsub_registry()
+            self._unsub_registry = None
+
+        if self._unsub_retry:
+            self._unsub_retry()
+            self._unsub_retry = None
+
         if self._bridge_recheck_task:
             self._bridge_recheck_task.cancel()
             self._bridge_recheck_task = None
@@ -353,6 +501,11 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
         old_available = self._attr_available
 
         if state_message is None:
+            _LOGGER.debug(
+                "No usable availability for %s on %s, marking unavailable",
+                self._device_name,
+                state_topic,
+            )
             self._attr_available = False
             if old_available:
                 self.async_write_ha_state()
@@ -370,6 +523,11 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
     ) -> None:
         """Write the state and fire the changed event when something changed."""
         if old_state != self._attr_is_on or old_available != self._attr_available:
+            _LOGGER.debug(
+                "%s is now %s",
+                self._device_name,
+                "online" if self._attr_is_on else "offline",
+            )
             self.async_write_ha_state()
 
             event_data = {
@@ -398,6 +556,101 @@ class MqttConnectionSensorEntity(BinarySensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the state attributes of the sensor."""
-        return {
-            "topic": self._connection_topic,
-        }
+        attributes: dict[str, Any] = {"topic": self._connection_topic}
+
+        # Only Zigbee2MQTT publishes these; None until its device list is in.
+        name = self._z2m_friendly_name()
+        devices = self._bridge_names.get("devices")
+        groups = self._bridge_names.get("groups")
+        if name and devices is not None and groups is not None:
+            attributes["known_by_z2m"] = name in devices or name in groups
+            attributes["disabled"] = devices.get(name)
+        return attributes
+
+
+class MqttTopicSensorEntity(BinarySensorEntity):
+    """Connection state of any MQTT topic, not tied to a device."""
+
+    _attr_should_poll = False
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+
+    def __init__(self, hass: HomeAssistant, subentry: ConfigSubentry) -> None:
+        """Initialize the sensor."""
+        self.hass = hass
+        self._topic: str = subentry.data[CONF_TOPIC]
+        self._payload_online: str | None = subentry.data.get(CONF_PAYLOAD_ONLINE)
+        self._payload_offline: str | None = subentry.data.get(CONF_PAYLOAD_OFFLINE)
+        self._unsubscribe = None
+
+        self._attr_name = subentry.title
+        self._attr_unique_id = f"{subentry.subentry_id}_connection_state"
+        self._attr_is_on = None
+        self._attr_available = True
+        self.entity_id = async_generate_entity_id(
+            BINARY_SENSOR_DOMAIN + ".{}_connection_state", subentry.title, hass=hass
+        )
+
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to the topic."""
+        _LOGGER.debug("Subscribe to topic %s for %s", self._topic, self.name)
+        self._unsubscribe = await async_subscribe(
+            self.hass, self._topic, self._message_received
+        )
+
+    async def async_will_remove_from_hass(self) -> None:
+        """Unsubscribe."""
+        if self._unsubscribe:
+            self._unsubscribe()
+            self._unsubscribe = None
+
+    @callback
+    def _message_received(self, message: models.ReceiveMessage) -> None:
+        """Receive a MQTT message."""
+        _LOGGER.debug("Message received on %s: %s", message.topic, message.payload)
+        if not message.payload:
+            # Retained message cleared: nothing is known any more.
+            self._update(None)
+            return
+        self.hass.async_create_task(self._process(message))
+
+    async def _process(self, message: models.ReceiveMessage) -> None:
+        state = await self.hass.async_add_executor_job(
+            process_message_payload,
+            self.hass,
+            message.topic,
+            message.payload,
+            self._payload_online,
+            self._payload_offline,
+        )
+        self._update(state)
+
+    @callback
+    def _update(self, state: str | None) -> None:
+        """Apply a new state and fire the changed event."""
+        old_state, old_available = self._attr_is_on, self._attr_available
+        if state is None:
+            self._attr_available = False
+        else:
+            self._attr_available = True
+            self._attr_is_on = state == "online"
+
+        if old_state == self._attr_is_on and old_available == self._attr_available:
+            return
+        _LOGGER.debug("%s is now %s", self.name, state or "unavailable")
+        self.async_write_ha_state()
+        if state is not None:
+            self.hass.bus.async_fire(
+                DOMAIN + "_changed",
+                {
+                    "topic": self._topic,
+                    "state": state,
+                    "device_id": None,
+                    "device_name": self.name,
+                    "entity_id": self.entity_id,
+                },
+            )
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the state attributes of the sensor."""
+        return {"topic": self._topic}

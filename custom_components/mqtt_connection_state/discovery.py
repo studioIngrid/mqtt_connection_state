@@ -64,7 +64,8 @@ async def async_discover_devices(hass: HomeAssistant) -> list[DeviceEntry]:
         new_devices.append({"id": device_entry.id, "name": device_entry.name})
         discovered_devices.append(device_entry)
 
-    _LOGGER.debug(
+    _LOGGER.log(
+        logging.INFO if discovered_devices else logging.DEBUG,
         "Discovered %d new MQTT devices",
         len(discovered_devices),
     )

@@ -5,15 +5,16 @@ from __future__ import annotations
 from collections import Counter
 import json
 import logging
+from types import MappingProxyType
 from typing import Any
 
 from homeassistant.components.mqtt import debug_info
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import device_registry as dr, issue_registry as ir
+from homeassistant.helpers import device_registry as dr
 
-from .const import CONF_DEVICE_ID, CONF_TOPIC, DOMAIN, ISSUE_DUPLICATE_ENTRIES
+from .const import CONF_DEVICE_ID, CONF_TOPIC, DOMAIN, SUBENTRY_TYPE_DEVICE
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -30,15 +31,7 @@ def resolve_source_device_id(
     hass: HomeAssistant,
     device_id: str | None,
 ) -> str | None:
-    """Resolve a stored device reference to the real MQTT device it should link to.
-
-    Config entries created before Home Assistant 2026.8 stored the id of the
-    device as it existed while Home Assistant still merged devices from several
-    integrations into one. The 2026.8 device-registry migration split every such
-    device into one device per config entry, so the stored id can now point at a
-    read-only "composite" id (no concrete device) or at this integration's own
-    split. Re-resolve it to the concrete device that carries the same hardware
-    identity and is owned by another integration (normally ``mqtt``).
+    """Return the concrete MQTT device a stored (possibly pre-2026.8 composite) id refers to.
 
     Returns ``None`` when no such device exists.
     """
@@ -78,100 +71,71 @@ def resolve_source_device_id(
     return None
 
 
-def entry_source_key(hass: HomeAssistant, entry: ConfigEntry) -> str | None:
-    """Return the identity key of the device a config entry tracks.
-
-    Uses the resolved concrete device id when available so entries created for
-    the same physical device before and after the Home Assistant 2026.8
-    device-registry migration collapse onto the same key.
-    """
-    stored = entry.data.get(CONF_DEVICE_ID)
-    return resolve_source_device_id(hass, stored) or stored
+def main_entry(hass: HomeAssistant) -> ConfigEntry | None:
+    """Return the one config entry that holds all device subentries."""
+    return next(
+        (
+            entry
+            for entry in hass.config_entries.async_entries(DOMAIN)
+            if entry.unique_id == DOMAIN
+        ),
+        None,
+    )
 
 
 def configured_source_device_ids(hass: HomeAssistant) -> set[str]:
-    """Return the identity keys of every device already configured here."""
+    """Return the ids of every device already configured as a subentry."""
+    entry = main_entry(hass)
+    if entry is None:
+        return set()
     return {
         key
-        for entry in hass.config_entries.async_entries(DOMAIN)
-        if (key := entry_source_key(hass, entry))
+        for subentry in entry.subentries.values()
+        if (
+            key := resolve_source_device_id(hass, subentry.data.get(CONF_DEVICE_ID))
+            or subentry.data.get(CONF_DEVICE_ID)
+        )
     }
 
 
-def find_duplicate_entries(
-    hass: HomeAssistant,
-) -> tuple[list[ConfigEntry], list[ConfigEntry]]:
-    """Group this integration's config entries by the device they track.
-
-    Returns ``(keep, remove)``: for every device with more than one entry the
-    oldest entry is kept and the rest are returned for removal. Entries whose
-    device cannot be identified are never proposed for removal.
-    """
-    groups: dict[str, list[ConfigEntry]] = {}
-    for entry in hass.config_entries.async_entries(DOMAIN):
-        key = entry_source_key(hass, entry)
-        if not key:
-            continue
-        groups.setdefault(key, []).append(entry)
-
-    keep: list[ConfigEntry] = []
-    remove: list[ConfigEntry] = []
-    for entries in groups.values():
-        if len(entries) < 2:
-            continue
-        entries.sort(key=lambda candidate: candidate.created_at)
-        keep.append(entries[0])
-        remove.extend(entries[1:])
-    return keep, remove
-
-
 @callback
-def async_sync_duplicate_issue(hass: HomeAssistant) -> int:
-    """Create or clear the duplicate-entries repair issue. Returns the count."""
-    _keep, remove = find_duplicate_entries(hass)
-    if remove:
-        ir.async_create_issue(
-            hass,
-            DOMAIN,
-            ISSUE_DUPLICATE_ENTRIES,
-            is_fixable=True,
-            severity=ir.IssueSeverity.WARNING,
-            translation_key=ISSUE_DUPLICATE_ENTRIES,
-            translation_placeholders={"count": str(len(remove))},
-        )
-    else:
-        ir.async_delete_issue(hass, DOMAIN, ISSUE_DUPLICATE_ENTRIES)
-    return len(remove)
-
-
-async def async_remove_duplicate_entries(
+def async_add_device_subentry(
     hass: HomeAssistant,
-) -> tuple[list[ConfigEntry], list[ConfigEntry]]:
-    """Remove the duplicate config entries, keeping the oldest of each device.
+    entry: ConfigEntry,
+    *,
+    device_id: str,
+    title: str,
+    topic: str | None,
+) -> ConfigSubentry:
+    """Add a device subentry to the main config entry."""
+    subentry = ConfigSubentry(
+        data=MappingProxyType({CONF_DEVICE_ID: device_id, CONF_TOPIC: topic}),
+        subentry_type=SUBENTRY_TYPE_DEVICE,
+        title=title,
+        unique_id=device_id,
+    )
+    hass.config_entries.async_add_subentry(entry, subentry)
+    _LOGGER.info("Added device %s (topic %s)", title, topic)
+    return subentry
 
-    Returns ``(removed, failed)`` and refreshes the repair issue.
+
+def find_device_id_by_topic(hass: HomeAssistant, topic: str | None) -> str | None:
+    """Find the MQTT device (not yet monitored) whose connection topic is ``topic``.
+
+    Used to relink a sensor after Home Assistant deleted its device and the
+    device came back under a new id.
     """
-    _keep, remove = find_duplicate_entries(hass)
-
-    removed: list[ConfigEntry] = []
-    failed: list[ConfigEntry] = []
-    for entry in remove:
-        try:
-            await hass.config_entries.async_remove(entry.entry_id)
-        except Exception:  # noqa: BLE001
-            _LOGGER.exception("Failed to remove duplicate entry %s", entry.entry_id)
-            failed.append(entry)
-        else:
-            removed.append(entry)
-
-    if removed or failed:
-        _LOGGER.warning(
-            "Removed %d duplicate config entries (%d failed)",
-            len(removed),
-            len(failed),
-        )
-    async_sync_duplicate_issue(hass)
-    return removed, failed
+    if not topic:
+        return None
+    taken = configured_source_device_ids(hass)
+    for device in dr.async_get(hass).devices:
+        if device.id in taken or not device.identifiers:
+            continue
+        if not any(identifier[0] == "mqtt" for identifier in device.identifiers):
+            continue
+        if find_connection_topic(hass, device.id, log=False) == topic:
+            return device.id
+    return None
 
 
 def find_connection_topic(
@@ -226,7 +190,7 @@ def find_connection_topic(
 
         if len(counts) > 1:
             if log:
-                _LOGGER.error(
+                _LOGGER.warning(
                     "Multiple different connection topics found for device %s. "
                     "Using the last one, but this is ambiguous. Details: %s",
                     device_name,
@@ -256,19 +220,26 @@ def process_message_payload(
     hass: HomeAssistant,
     topic: str,
     payload: Any,
+    payload_online: str | None = None,
+    payload_offline: str | None = None,
 ) -> str | None:
-    """Process unsafe payload."""
+    """Process unsafe payload.
+
+    Returns "online", "offline" or None for an unusable payload. Without custom
+    payloads the usual values (online, on, true, 1) count as online. With one or
+    both custom payloads set, those decide; anything else is the opposite state.
+    """
 
     if isinstance(payload, (bytes, bytearray)):
         payload_raw = payload.decode("utf-8", errors="ignore").strip()
     elif isinstance(payload, (str, int, float, bool)):
         payload_raw = str(payload).strip()
     else:
-        _LOGGER.error(
-            "Message received on %s: %s, ERROR unsupported payload type: %s",
+        _LOGGER.warning(
+            "Message on %s ignored, unsupported payload type %s: %s",
             topic,
-            payload,
             type(payload),
+            payload,
         )
         return None
 
@@ -276,22 +247,34 @@ def process_message_payload(
         try:
             json_payload = json.loads(payload_raw)
         except ValueError:
-            _LOGGER.error(
-                "Message recieved on %s: %s, ERRROR Invalid JSON",
+            _LOGGER.warning("Message on %s ignored, invalid JSON: %s", topic, payload_raw)
+            return None
+
+        message = None
+        if isinstance(json_payload, dict):
+            for key in ("state", "status", "availability"):
+                if json_payload.get(key) is not None:
+                    message = json_payload[key]
+                    break
+        if message is None:
+            _LOGGER.warning(
+                "Message on %s ignored, no state, status or availability: %s",
                 topic,
                 payload_raw,
             )
             return None
-
-        if json_payload.get("state") is not None:
-            message = json_payload.get("state")
-        elif json_payload.get("status") is not None:
-            message = json_payload.get("status")
-        elif json_payload.get("availability") is not None:
-            message = json_payload.get("availability")
     else:
         message = payload_raw
 
-    if str(message).strip().lower() in ("online", "on", "true", "1"):
+    value = str(message).strip().lower()
+    if payload_online and value == payload_online.strip().lower():
+        return "online"
+    if payload_offline and value == payload_offline.strip().lower():
+        return "offline"
+    if payload_online:
+        return "offline"
+    if payload_offline:
+        return "online"
+    if value in ("online", "on", "true", "1"):
         return "online"
     return "offline"
